@@ -10,7 +10,8 @@
     "dsh-bundle",
     "plan-mode",
     "agent",
-    "web-client"
+    "web-client",
+    "dsh-tui"
   ],
   "publishConfig": {
     "access": "public"
@@ -25,7 +26,7 @@
   },
   "type": "module",
   "main": "lib/index.js",
-  "description": "Choose the model and reasoning effort, then execute, compact-and-execute, or start fresh with a reviewed plan.",
+  "description": "Choose the model and reasoning effort, then execute a reviewed plan in place, after compaction, or in a fresh session. Optional dsh-TUI scene with native-review fallback.",
   "icon": "./icon.svg",
   "exports": {
     ".": "./lib/index.js",
@@ -40,6 +41,7 @@
     "lib/client.js",
     "lib/client.*.js",
     "cordis.patch.yml",
+    "dsh-plugin.json",
     "locale/*.json",
     "icon.svg",
     "README.md",
@@ -48,6 +50,7 @@
   ],
   "peerDependencies": {
     "@deepseek-ai/dsh-compaction": "^0.2.1-rc.3",
+    "@deepseek-ai/dsh-user-questions": "^0.2.1-rc.3",
     "@deepseek-ai/schemastery": "^3.18.5"
   },
   "dsh": {

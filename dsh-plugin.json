@@ -1,0 +1,80 @@
+{
+  "$schema": "https://dsh.community/schemas/dsh-plugin-0.15.json",
+  "manifestVersion": "0.15",
+  "id": "com.onefl666.great-plan",
+  "name": "Great Plan",
+  "version": "0.6.1",
+  "facets": {
+    "host": {
+      "entry": "lib/index.js",
+      "apiVersion": "v1alpha1"
+    }
+  },
+  "requires": {
+    "contracts": [
+      {
+        "apiVersion": "tui.dsh/v1alpha1",
+        "kind": "Channel",
+        "optional": true,
+        "fallback": "Keep the native plan review and the Host prompt/compact features; do not open the Great Plan scene."
+      }
+    ]
+  },
+  "permissions": [],
+  "contributes": {
+    "commands": [],
+    "x-dsh-tui": [
+      {
+        "apiVersion": "tui.dsh/v1alpha1",
+        "kind": "SettingsSection",
+        "id": "com.onefl666.great-plan.settings",
+        "name": "great_plan_settings",
+        "spec": {
+          "namespace": "great-plan",
+          "title": "Great Plan",
+          "fields": [
+            {
+              "path": ["enableTuiIntegration"],
+              "label": "Enable dsh-TUI integration",
+              "kind": "boolean"
+            },
+            {
+              "path": ["injectBrainstormingPrompt"],
+              "label": "Inject brainstorming prompt",
+              "kind": "boolean"
+            },
+            {
+              "path": ["injectUnlimitedBudgetPrompt"],
+              "label": "Inject unlimited token budget prompt",
+              "kind": "boolean"
+            },
+            {
+              "path": ["includeOriginalUserInstructions"],
+              "label": "Include original user instructions",
+              "kind": "boolean"
+            },
+            {
+              "path": ["includeMinimalRuntimeContext"],
+              "label": "Include runtime context in Minimal mode",
+              "kind": "boolean"
+            }
+          ]
+        }
+      },
+      {
+        "apiVersion": "tui.dsh/v1alpha1",
+        "kind": "Scene",
+        "id": "com.onefl666.great-plan.execution",
+        "name": "great_plan_execution",
+        "spec": {
+          "title": "Great Plan"
+        }
+      }
+    ]
+  },
+  "subscriptions": [],
+  "license": "MIT",
+  "source": {
+    "repository": "https://github.com/onefl666/dsh-great-plan"
+  }
+}

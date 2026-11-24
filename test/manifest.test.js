@@ -133,6 +133,7 @@ test('the Host entry exports Config plus apply and the Client orders the setting
 
   const config = readFileSync(new URL('../lib/host/config.js', import.meta.url), 'utf8');
   for (const field of [
+    'enableTuiIntegration',
     'injectBrainstormingPrompt',
     'injectUnlimitedBudgetPrompt',
     'includeOriginalUserInstructions',
@@ -140,11 +141,52 @@ test('the Host entry exports Config plus apply and the Client orders the setting
   ]) {
     assert.match(config, new RegExp(field));
   }
-  assert.equal((config.match(/default\(true\)/g) ?? []).length, 4, 'all switches default to on');
-  assert.equal((config.match(/volatile\(\)/g) ?? []).length, 4, 'all switches are volatile');
+  assert.equal((config.match(/default\(true\)/g) ?? []).length, 4, 'the four existing switches default to on');
+  assert.equal((config.match(/default\(false\)/g) ?? []).length, 1, 'the TUI integration is opt-in');
+  assert.equal((config.match(/volatile\(\)/g) ?? []).length, 5, 'all switches are volatile');
 
   assert.ok(packageJson.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-settings'));
   assert.ok(packageJson.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-settings-general'));
+});
+
+test('the dsh-TUI manifest declares the optional scene and settings contributions', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../dsh-plugin.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.manifestVersion, '0.15');
+  assert.equal(manifest.id, 'com.onefl666.great-plan');
+  assert.equal(manifest.version, packageJson.version);
+  assert.equal(manifest.facets.host.entry, 'lib/index.js');
+  assert.equal(manifest.facets.host.apiVersion, 'v1alpha1');
+  assert.equal(manifest.facets.client, undefined);
+  assert.equal(manifest.facets.worker, undefined);
+  assert.equal(manifest.requires.contracts.length, 1);
+  assert.equal(manifest.requires.contracts[0].apiVersion, 'tui.dsh/v1alpha1');
+  assert.equal(manifest.requires.contracts[0].kind, 'Channel');
+  assert.equal(manifest.requires.contracts[0].optional, true);
+  assert.equal(typeof manifest.requires.contracts[0].fallback, 'string');
+  assert.deepEqual(manifest.permissions, []);
+  assert.deepEqual(manifest.subscriptions, []);
+  assert.deepEqual(manifest.contributes.commands, []);
+  assert.equal(manifest.contributes.panels, undefined);
+  const contributions = manifest.contributes['x-dsh-tui'];
+  assert.equal(Array.isArray(contributions), true);
+  const settings = contributions.find((entry) => entry.kind === 'SettingsSection');
+  const scene = contributions.find((entry) => entry.kind === 'Scene');
+  assert.ok(settings);
+  assert.ok(scene);
+  assert.equal(settings.spec.namespace, 'great-plan');
+  assert.deepEqual(
+    settings.spec.fields.map((field) => field.path.join('.')),
+    [
+      'enableTuiIntegration',
+      'injectBrainstormingPrompt',
+      'injectUnlimitedBudgetPrompt',
+      'includeOriginalUserInstructions',
+      'includeMinimalRuntimeContext',
+    ],
+  );
+  assert.equal(scene.spec.title, 'Great Plan');
+  assert.equal(packageJson.files.includes('dsh-plugin.json'), true);
+  assert.equal(packageJson.peerDependencies['@deepseek-ai/dsh-user-questions'], '^0.2.1-rc.3');
 });
 
 test('package identity and publish metadata stay consistent', () => {
@@ -163,6 +205,7 @@ test('package identity and publish metadata stay consistent', () => {
     'lib/client.js',
     'lib/client.*.js',
     'cordis.patch.yml',
+    'dsh-plugin.json',
     'locale/*.json',
     'icon.svg',
     'README.md',

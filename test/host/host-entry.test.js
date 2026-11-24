@@ -49,6 +49,7 @@ const {
 const { MESSAGES, USAGE } = await import('../../lib/host/plan-compaction.js');
 
 const CONFIG_FIELDS = [
+  'enableTuiIntegration',
   'injectBrainstormingPrompt',
   'injectUnlimitedBudgetPrompt',
   'includeOriginalUserInstructions',
@@ -150,13 +151,14 @@ function createApplyContext(options = {}) {
   return { ctx, commands, sections, policies, sectionOrderQueries, injectedDependencies, fiber };
 }
 
-test('the real Host entry exports a four-field volatile Config plus apply', () => {
+test('the real Host entry exports a five-field volatile Config plus apply', () => {
   assert.equal(typeof apply, 'function');
   assert.deepEqual(Object.keys(Config), CONFIG_FIELDS);
   for (const field of CONFIG_FIELDS) {
-    assert.equal(Config[field].defaultValue, true, `${field} must default to on`);
+    const expected = field === 'enableTuiIntegration' ? false : true;
+    assert.equal(Config[field].defaultValue, expected, `${field} must keep its documented default`);
     assert.equal(Config[field].isVolatile, true, `${field} must be volatile`);
-    assert.equal(Config[field].get(), true, `${field} must read its default value`);
+    assert.equal(Config[field].get(), expected, `${field} must read its default value`);
   }
 });
 
@@ -165,7 +167,7 @@ test('the real apply registers the command, the evidence section, and the settin
 
   apply(ctx, Config);
 
-  assert.deepEqual(injectedDependencies, [['commands'], ['systemPrompt'], ['settings']]);
+  assert.deepEqual(injectedDependencies, [['commands'], ['systemPrompt'], ['settings'], ['tuiScenes'], ['tuiSettingsSections']]);
 
   assert.equal(commands.length, 1);
   assert.equal(commands[0].name, 'great-plan-compact');

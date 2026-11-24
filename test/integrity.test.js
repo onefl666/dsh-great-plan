@@ -224,6 +224,7 @@ const EXPECTED_PACK = [
   'README.md',
   'README.zh-CN.md',
   'cordis.patch.yml',
+  'dsh-plugin.json',
   'icon.svg',
   'lib/client.actions.js',
   'lib/client.js',
@@ -234,9 +235,13 @@ const EXPECTED_PACK = [
   'lib/client.ui.js',
   'lib/host/apply.js',
   'lib/host/config.js',
+  'lib/host/fresh-prompt.js',
   'lib/host/plan-compaction.js',
   'lib/host/plan-evidence.js',
   'lib/host/plan-range.js',
+  'lib/host/tui-actions.js',
+  'lib/host/tui-integration.js',
+  'lib/host/tui-scene.js',
   'lib/index.js',
   'locale/en.json',
   'locale/zh.json',
@@ -245,7 +250,7 @@ const EXPECTED_PACK = [
 
 test('pack inventory: package.json files expands to the complete published tree', () => {
   assert.deepEqual(EXPECTED_PACK.slice().sort(), [...new Set(EXPECTED_PACK)].sort(), 'EXPECTED_PACK must be unique');
-  assert.equal(EXPECTED_PACK.length, 21, 'published entry count changed; update the frozen inventory deliberately');
+  assert.equal(EXPECTED_PACK.length, 26, 'published entry count changed; update the frozen inventory deliberately');
 
   const allFiles = walk(root);
   const packed = ['package.json', ...allFiles.filter((file) => file !== 'package.json' && isPacked(file))].sort();
@@ -319,24 +324,35 @@ test('config fields stay mirrored across Host schema, Client Settings, and promp
   await materializeAll();
 
   const configSource = read('lib/host/config.js');
-  const configFields = [...configSource.matchAll(/^\s{2}([A-Za-z][A-Za-z0-9]*):\s*z\.boolean\(\)\.default\(true\)\.volatile\(\),\s*$/gm)]
+  const configFields = [...configSource.matchAll(/^\s{2}([A-Za-z][A-Za-z0-9]*):\s*z\.boolean\(\)\.default\((?:true|false)\)\.volatile\(\),\s*$/gm)]
     .map((match) => match[1]);
-  assert.equal(configFields.length, 4, 'the Host Config schema must define exactly four boolean switches');
-  assert.equal((configSource.match(/default\(true\)/g) ?? []).length, 4, 'every Config switch must default to on');
-  assert.equal((configSource.match(/volatile\(\)/g) ?? []).length, 4, 'every Config switch must be volatile');
+  assert.equal(configFields.length, 5, 'the Host Config schema must define exactly five boolean switches');
+  assert.equal((configSource.match(/default\(true\)/g) ?? []).length, 4, 'the four existing switches default to on');
+  assert.equal((configSource.match(/default\(false\)/g) ?? []).length, 1, 'the TUI integration is opt-in');
+  assert.equal((configSource.match(/volatile\(\)/g) ?? []).length, 5, 'every Config switch must be volatile');
 
+  const webConfigFields = configFields.filter((field) => field !== 'enableTuiIntegration');
   const settings = modules.get('client.settings.js');
   assert.deepEqual(
     Object.values(settings.FIELDS).slice().sort(),
-    configFields.slice().sort(),
-    'Client Settings FIELDS must match the Host Config field names',
+    webConfigFields.slice().sort(),
+    'Client Settings FIELDS must match the four Web Config field names',
   );
   assert.deepEqual(
     settings.ROWS.map((row) => row.field).slice().sort(),
-    configFields.slice().sort(),
-    'the Settings page must expose every Host Config field',
+    webConfigFields.slice().sort(),
+    'the Web Settings page must expose every Web Config field',
   );
-  assert.equal(settings.ROWS.length, 4, 'the Settings page renders four rows');
+  assert.equal(settings.ROWS.length, 4, 'the Web Settings page renders four rows');
+
+  const { createTuiSettingsSection } = await import('../lib/host/tui-integration.js');
+  const tuiSection = createTuiSettingsSection();
+  assert.equal(tuiSection.ns, 'great-plan');
+  assert.deepEqual(
+    tuiSection.fields.map((field) => field.path.join('.')).slice().sort(),
+    configFields.slice().sort(),
+    'the TUI SettingsSection must expose every Host Config field',
+  );
 
   const evidenceSource = read('lib/host/plan-evidence.js');
   const readerFields = [...evidenceSource.matchAll(/readConfigSwitch\(\s*config,\s*'([^']+)'/g)].map((match) => match[1]);
