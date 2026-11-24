@@ -3,7 +3,7 @@
   "manifestVersion": "0.15",
   "id": "com.onefl666.great-plan",
   "name": "Great Plan",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "facets": {
     "host": {
       "entry": "lib/index.js",

@@ -241,7 +241,7 @@ trigger (only when pendingInteraction.kind === 'plan-review'; the dialog is moun
 | `icon.svg` | Plugin icon (SVG, inside the package, < 256 KiB). |
 | `cordis.patch.yml` | Host bundle patch inserting row `great-plan`. |
 | `dsh-plugin.json` | dsh-TUI admission manifest: optional `Channel`, `Scene` and `SettingsSection` contributions, version aligned with `package.json`. |
-| `package.json` | Manifest: `main` (`lib/index.js`), `exports` (`.` → `lib/index.js`, `./client` → `lib/client.js`), `files` (runtime entries `lib/index.js`, `lib/host/*.js`, `lib/client.js`, `lib/client.*.js`, plus `dsh-plugin.json`), `peerDependencies` (Host imports supplied by the installation), `dsh.bundle.patch`, `dsh.client`, npm metadata (`publishConfig`, `author`, `keywords`); version `0.6.1`. |
+| `package.json` | Manifest: `main` (`lib/index.js`), `exports` (`.` → `lib/index.js`, `./client` → `lib/client.js`), `files` (runtime entries `lib/index.js`, `lib/host/*.js`, `lib/client.js`, `lib/client.*.js`, plus `dsh-plugin.json`), `peerDependencies` (Host imports supplied by the installation), `dsh.bundle.patch`, `dsh.client`, npm metadata (`publishConfig`, `author`, `keywords`); version `0.7.0`. |
 | `test/manifest.test.js`, `test/host/*.test.js`, `test/client/*.test.js` | Offline Node tests grouped by package half (see **Host Tests**). |
 | `tools/gate.sh` | Verification gate (see **Gate**). |
 | `eval/interactive-swe/` | interactive-swe evaluation harness (repository-only, not packaged): dataset fetch/normalize, SDK runner, simulated user, session-log scoring, report; see its README/PROTOCOL/VALIDATION. |
@@ -320,7 +320,7 @@ Frozen identifiers:
 - zh/en dictionary text is product copy: don't "improve" strings without a request.
 - `lib/client.js` `CHUNK_WAVES` grouping (ui+actions → settings/model/preset → panel) and the test-only `testSurface` returned beside `inject`/`apply`. The grouping must respect synchronous sibling requires; `testSurface` must stay test-only (the Loader ignores it, but `apply` and chunks must not read it).
 
-Known limitations (0.6.1, as shipped):
+Known limitations (0.7.0, as shipped):
 
 - The model list has a simple case-insensitive substring search and renders the shared session model directory (the same state the Composer model selector uses — the two controls agree, they do not keep separate state). Provider-local catalog failures render the provider name + message with retry instead of an empty catalog; a saved selection that left the catalog is marked unavailable and its retained effort caption stays visible. Selecting a model applies immediately and is saved as the default model by existing DSH behavior.
 - Compaction requires a composed backend and makes one summary model request. When it cannot run (unavailable backend, empty history, failed request, cancellation) the plan is **not** approved: the dialog keeps a persistent failure block with **Retry compaction / Execute anyway / Cancel**. The conversation's command result card stays English even in a Chinese UI (the Host command contract has no locale); the dialog copy is localized for the static host messages and falls back to English for dynamic `...: <detail>` failures. The preset-scoped compaction resolution is offline-tested only; its success path in a preset-composed Web deployment (host-plane `compaction` disabled) has not been observed in a live GUI. The desktop profile is a registry copy, so live verification needs `plugin_manager` `install_bundle` from this workspace plus a Host restart.
@@ -349,7 +349,7 @@ Debt and quirks (record, don't fix unless asked):
 - `@deepseek-ai/dsh-compaction` is imported dynamically and `@deepseek-ai/schemastery` statically in `lib/host/config.js`; both are declared under `peerDependencies` and resolved to the DSH installation's copies by the runtime resolution (the offline tests cannot resolve them; `host-entry.test.js` reaches `lib/host/config.js` only through resolve-hook fixtures). The peer mapping is load-bearing: without it the import resolves from the workspace and plugin activation fails. A composition without compaction degrades to a command error plus the retry/proceed/cancel dialog; a Host where `lib/host/config.js` cannot resolve fails the plugin load, which is why the config import stays in its own module.
 - This workspace became a git repository on 2026-10-24 (`origin` = `https://github.com/onefl666/dsh-great-plan`, branch `main`); history before that has no rollback. Don't commit or push unless asked.
 - The dialog renders through a React portal to `document.body` (existing pattern). Don't hand-write DOM outside components or add a second application root.
-- `0.6.1`; no lockfile and no `node_modules` in this repo.
+- `0.7.0`; no lockfile and no `node_modules` in this repo.
 
 ## Maintaining This File
 
