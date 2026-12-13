@@ -80,6 +80,7 @@ test('required delivery files exist', () => {
     'lib/host/plan-range.js',
     'lib/host/plan-compaction.js',
     'lib/host/plan-evidence.js',
+    'lib/host/plan-state.js',
     'lib/host/apply.js',
     'lib/host/config.js',
     'lib/client.js',
@@ -118,12 +119,23 @@ test('the linked package declares the Harness packages its Host code imports as 
   }
 });
 
-test('the Schemastery peer range admits the installed 3.19 release', () => {
-  // `~3.18.5` excludes the installed 3.19.0; the manifest must use a caret
+test('the Schemastery peer range admits the installed 3.20 release', () => {
+  // `~3.18.5` excludes the installed 3.20.0; the manifest must use a caret
   // range so the declared peer matches what the running installation ships.
   const range = packageJson.peerDependencies?.['@deepseek-ai/schemastery'];
   assert.equal(range, '^3.18.5');
-  assert.equal(range.startsWith('~'), false, 'the tilde range excludes the installed 3.19.0');
+  assert.equal(range.startsWith('~'), false, 'the tilde range excludes the installed 3.20.0');
+});
+
+test('the manifest declares the DSH versions it supports and matching peer ranges', () => {
+  // DSH checks `engines.dsh` alone when present (semver with includePrerelease);
+  // the peer ranges stay for linked-root bare-import resolution and must admit
+  // the same releases: 0.2.2-rc.3 (last verified) through 0.3.x.
+  const expected = '^0.2.2-rc.3 || ^0.3.0-rc.1';
+  assert.equal(packageJson.engines?.dsh, expected);
+  assert.equal(packageJson.peerDependencies['@deepseek-ai/dsh-compaction'], expected);
+  assert.equal(packageJson.peerDependencies['@deepseek-ai/dsh-user-questions'], expected);
+  assert.equal(packageJson.peerDependencies['@deepseek-ai/schemastery'], '^3.18.5');
 });
 
 test('the Host entry exports Config plus apply and the Client orders the settings packages', () => {
@@ -186,7 +198,7 @@ test('the dsh-TUI manifest declares the optional scene and settings contribution
   );
   assert.equal(scene.spec.title, 'Great Plan');
   assert.equal(packageJson.files.includes('dsh-plugin.json'), true);
-  assert.equal(packageJson.peerDependencies['@deepseek-ai/dsh-user-questions'], '^0.2.1-rc.3');
+  assert.equal(packageJson.peerDependencies['@deepseek-ai/dsh-user-questions'], '^0.2.2-rc.3 || ^0.3.0-rc.1');
 });
 
 test('package identity and publish metadata stay consistent', () => {
