@@ -230,6 +230,13 @@ argument mentions the same path. Optional LLM-judge scores are off by default.
   flows, or Settings page. Those remain manual GUI checks (AGENTS.md).
 - The tool roster differs from a Desktop session (no web, no legacy subagents,
   Team tools on); all arms share it.
+- The generated eval profile still targets DSH 0.2.x: it mounts the removed
+  `@deepseek-ai/dsh-experimental-agent-team` / `-experimental-tool-agent-team`
+  rows with their removed config keys, and the runner/scorer still require
+  `spawn_teammate`. It was intentionally not migrated with the plugin's 0.8.0
+  DSH 0.3.0-rc.1 adaptation, so a live run on 0.3 needs a separate migration
+  (current rows: `@deepseek-ai/dsh-agent-team`, `@deepseek-ai/dsh-tool-agent-team`,
+  standard `subagent`/`subagent_fork`); `gate-eval.sh` never mounts that profile.
 - Dataset license is undeclared: local evaluation only.
 
 ## Validated during preparation
