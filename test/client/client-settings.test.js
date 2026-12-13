@@ -193,6 +193,7 @@ test('the settings chunk registers and freezes its export surface', () => {
     'ROWS',
     'readFreshPromptSwitches',
     'readSwitchValue',
+    'readSyncedSwitch',
   ]);
   assert.deepEqual(settings.FIELDS, {
     brainstorming: 'injectBrainstormingPrompt',
@@ -423,11 +424,11 @@ test('readSwitchValue and readFreshPromptSwitches keep the defaults-on fallbacks
   const formOf = (snapshot) => ({ get: () => ({ getSnapshot: () => snapshot }) });
   const allOn = { unlimitedBudget: true, includeOriginalInstructions: true, includeMinimalContext: true };
   const allOff = { unlimitedBudget: false, includeOriginalInstructions: false, includeMinimalContext: false };
-  assert.deepEqual(readFreshPromptSwitches(undefined), allOn);
-  assert.deepEqual(readFreshPromptSwitches(null), allOn);
-  assert.deepEqual(readFreshPromptSwitches(formOf({ status: 'loading', value: undefined })), allOn);
-  assert.deepEqual(readFreshPromptSwitches(formOf({ status: 'ready', value: {} })), allOn);
-  assert.deepEqual(readFreshPromptSwitches(formOf({
+  assert.deepEqual(readFreshPromptSwitches(undefined, undefined), allOn);
+  assert.deepEqual(readFreshPromptSwitches(null, null), allOn);
+  assert.deepEqual(readFreshPromptSwitches(undefined, formOf({ status: 'loading', value: undefined })), allOn);
+  assert.deepEqual(readFreshPromptSwitches(undefined, formOf({ status: 'ready', value: {} })), allOn);
+  assert.deepEqual(readFreshPromptSwitches(undefined, formOf({
     status: 'ready',
     value: {
       injectUnlimitedBudgetPrompt: false,
@@ -435,11 +436,67 @@ test('readSwitchValue and readFreshPromptSwitches keep the defaults-on fallbacks
       includeMinimalRuntimeContext: false,
     },
   })), allOff);
-  assert.deepEqual(readFreshPromptSwitches(formOf({ status: 'ready', value: { injectUnlimitedBudgetPrompt: false } })), {
+  assert.deepEqual(readFreshPromptSwitches(undefined, formOf({ status: 'ready', value: { injectUnlimitedBudgetPrompt: false } })), {
     unlimitedBudget: false,
     includeOriginalInstructions: true,
     includeMinimalContext: true,
   });
-  assert.deepEqual(readFreshPromptSwitches({ get: () => { throw new Error('no form'); } }), allOn);
-  assert.deepEqual(readFreshPromptSwitches({ get: () => ({ getSnapshot: () => { throw new Error('no snapshot'); } }) }), allOn);
+  assert.deepEqual(readFreshPromptSwitches(undefined, { get: () => { throw new Error('no form'); } }), allOn);
+  assert.deepEqual(readFreshPromptSwitches(undefined, { get: () => ({ getSnapshot: () => { throw new Error('no snapshot'); } }) }), allOn);
+});
+
+test('readSyncedSwitch reads SyncedConfig refs, booleans, and unreadable values', () => {
+  const { readSyncedSwitch } = settings;
+  assert.equal(readSyncedSwitch(undefined, 'injectUnlimitedBudgetPrompt'), undefined);
+  assert.equal(readSyncedSwitch(null, 'injectUnlimitedBudgetPrompt'), undefined);
+  assert.equal(readSyncedSwitch({}, 'injectUnlimitedBudgetPrompt'), undefined);
+  assert.equal(readSyncedSwitch({ injectUnlimitedBudgetPrompt: true }, 'injectUnlimitedBudgetPrompt'), true);
+  assert.equal(readSyncedSwitch({ injectUnlimitedBudgetPrompt: false }, 'injectUnlimitedBudgetPrompt'), false);
+  assert.equal(readSyncedSwitch({ injectUnlimitedBudgetPrompt: { get: () => true } }, 'injectUnlimitedBudgetPrompt'), true);
+  assert.equal(readSyncedSwitch({ injectUnlimitedBudgetPrompt: { get: () => false } }, 'injectUnlimitedBudgetPrompt'), false);
+  assert.equal(readSyncedSwitch({ injectUnlimitedBudgetPrompt: { get: () => undefined } }, 'injectUnlimitedBudgetPrompt'), undefined);
+  assert.equal(readSyncedSwitch({ injectUnlimitedBudgetPrompt: { get: () => 'off' } }, 'injectUnlimitedBudgetPrompt'), undefined);
+  assert.equal(readSyncedSwitch({
+    injectUnlimitedBudgetPrompt: { get() { throw new Error('no value'); } },
+  }, 'injectUnlimitedBudgetPrompt'), undefined);
+  assert.equal(readSyncedSwitch({
+    get injectUnlimitedBudgetPrompt() { throw new Error('no field'); },
+  }, 'injectUnlimitedBudgetPrompt'), undefined);
+});
+
+test('readFreshPromptSwitches prefers the Host-synced volatile Config over the settings mirror', () => {
+  const { readFreshPromptSwitches } = settings;
+  const allOn = { unlimitedBudget: true, includeOriginalInstructions: true, includeMinimalContext: true };
+  const refOf = (value) => ({ get: () => value });
+  const formOf = (snapshot) => ({ get: () => ({ getSnapshot: () => snapshot }) });
+
+  // The synced Config is the Host-resolved value, so it wins over a stale mirror.
+  const syncedOff = {
+    injectUnlimitedBudgetPrompt: refOf(false),
+    includeOriginalUserInstructions: refOf(false),
+    includeMinimalRuntimeContext: refOf(false),
+  };
+  assert.deepEqual(readFreshPromptSwitches(syncedOff, formOf({ status: 'ready', value: {} })), {
+    unlimitedBudget: false,
+    includeOriginalInstructions: false,
+    includeMinimalContext: false,
+  });
+  // A mirror-only value still applies when the synced field is absent.
+  assert.deepEqual(readFreshPromptSwitches({}, formOf({ status: 'ready', value: { includeMinimalRuntimeContext: false } })), {
+    unlimitedBudget: true,
+    includeOriginalInstructions: true,
+    includeMinimalContext: false,
+  });
+  // A throwing or non-boolean synced read falls back to the mirror.
+  assert.deepEqual(readFreshPromptSwitches({
+    injectUnlimitedBudgetPrompt: { get() { throw new Error('no value'); } },
+  }, formOf({ status: 'ready', value: { injectUnlimitedBudgetPrompt: false } })), {
+    unlimitedBudget: false,
+    includeOriginalInstructions: true,
+    includeMinimalContext: true,
+  });
+  // Every source unreadable keeps the Host defaults.
+  assert.deepEqual(readFreshPromptSwitches({
+    injectUnlimitedBudgetPrompt: { get: () => 'off' },
+  }, undefined), allOn);
 });

@@ -412,6 +412,35 @@ test('the settings surface is not registered when configForms never arrives', as
   assert.equal(ctx.injectCalls[0].callback.length, 1, 'the inject callback takes the scope');
 });
 
+test('the fresh-prompt switches prefer the Host-synced volatile Config', async () => {
+  const plugin = createPlugin();
+  const registrations = [];
+  const form = createConfigForm(READY_SNAPSHOT);
+  const ctx = createCtx({ configForms: readConfigFormsService(form), registrations });
+  const synced = {
+    injectUnlimitedBudgetPrompt: { get: () => false },
+    includeOriginalUserInstructions: { get: () => false },
+    includeMinimalRuntimeContext: { get: () => false },
+  };
+
+  await plugin.apply(ctx, synced);
+
+  const face = registrations[0].options.inject('session-1');
+  assert.deepEqual(face.readPromptSwitches(), {
+    unlimitedBudget: false,
+    includeOriginalInstructions: false,
+    includeMinimalContext: false,
+  }, 'the Host-resolved volatile value wins over the settings mirror');
+
+  // The values are read live from the refs, so a later Host write applies.
+  synced.injectUnlimitedBudgetPrompt = { get: () => true };
+  assert.deepEqual(face.readPromptSwitches(), {
+    unlimitedBudget: true,
+    includeOriginalInstructions: false,
+    includeMinimalContext: false,
+  });
+});
+
 test('the optional settings injection hands the callback a child scope with slots and effect', async () => {
   const plugin = createPlugin();
   const registrations = [];

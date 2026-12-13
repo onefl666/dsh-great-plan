@@ -1061,17 +1061,17 @@ test('GreatPlanSection shows the unavailable copy when no form is supplied', () 
   assert.equal(findElements(section, (child) => child.props?.role === 'switch').length, 0);
 });
 
-test('readFreshPromptSwitches reads the shared configuration mirror with a safe default', () => {
+test('readFreshPromptSwitches reads the synced Config and the shared configuration mirror', () => {
   const readFreshPromptSwitches = modules['client.settings.js'].readFreshPromptSwitches;
   const formOf = (snapshot) => ({ get: () => ({ getSnapshot: () => snapshot }) });
   const allOn = { unlimitedBudget: true, includeOriginalInstructions: true, includeMinimalContext: true };
   const allOff = { unlimitedBudget: false, includeOriginalInstructions: false, includeMinimalContext: false };
 
-  assert.deepEqual(readFreshPromptSwitches(undefined), allOn);
-  assert.deepEqual(readFreshPromptSwitches(null), allOn);
-  assert.deepEqual(readFreshPromptSwitches(formOf({ status: 'loading', value: undefined })), allOn);
-  assert.deepEqual(readFreshPromptSwitches(formOf({ status: 'ready', value: {} })), allOn);
-  assert.deepEqual(readFreshPromptSwitches(formOf({
+  assert.deepEqual(readFreshPromptSwitches(undefined, undefined), allOn);
+  assert.deepEqual(readFreshPromptSwitches(null, null), allOn);
+  assert.deepEqual(readFreshPromptSwitches(undefined, formOf({ status: 'loading', value: undefined })), allOn);
+  assert.deepEqual(readFreshPromptSwitches(undefined, formOf({ status: 'ready', value: {} })), allOn);
+  assert.deepEqual(readFreshPromptSwitches(undefined, formOf({
     status: 'ready',
     value: {
       injectUnlimitedBudgetPrompt: false,
@@ -1079,8 +1079,13 @@ test('readFreshPromptSwitches reads the shared configuration mirror with a safe 
       includeMinimalRuntimeContext: false,
     },
   })), allOff);
-  assert.deepEqual(readFreshPromptSwitches({ get: () => { throw new Error('no form'); } }), allOn);
-  assert.deepEqual(readFreshPromptSwitches({ get: () => ({ getSnapshot: () => { throw new Error('no snapshot'); } }) }), allOn);
+  assert.deepEqual(readFreshPromptSwitches(undefined, { get: () => { throw new Error('no form'); } }), allOn);
+  assert.deepEqual(readFreshPromptSwitches(undefined, { get: () => ({ getSnapshot: () => { throw new Error('no snapshot'); } }) }), allOn);
+  assert.deepEqual(readFreshPromptSwitches({
+    injectUnlimitedBudgetPrompt: { get: () => false },
+    includeOriginalUserInstructions: { get: () => false },
+    includeMinimalRuntimeContext: { get: () => false },
+  }, formOf({ status: 'ready', value: {} })), allOff);
 });
 
 test('GreatPlanSection hides the switches while the form is loading', () => {
