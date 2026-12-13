@@ -97,7 +97,7 @@ function createApplyContext(options = {}) {
   const services = {
     planMode: { get: () => ({ active: true }) },
     sessionProjections: {
-      snapshot: () => ({ values: { plan: { active: true } } }),
+      getProjections: () => ({ values: { plan: { active: true } } }),
     },
     ...options.services,
   };
@@ -179,7 +179,7 @@ test('the real apply registers the command, the evidence section, and the settin
   assert.deepEqual(sectionOrderQueries, ['PLAN_POLICY']);
   assert.equal(sections.length, 1);
   assert.equal(sections[0].name, PLAN_EVIDENCE_SECTION);
-  assert.equal(sections[0].order, PLAN_SECTION_ORDER + 1);
+  assert.equal(sections[0].order, PLAN_SECTION_ORDER + 2);
   assert.equal(typeof sections[0].text, 'function');
 
   assert.deepEqual(policies, [{ presentation: { auto: false }, owner: fiber }]);

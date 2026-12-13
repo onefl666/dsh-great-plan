@@ -239,6 +239,7 @@ const EXPECTED_PACK = [
   'lib/host/plan-compaction.js',
   'lib/host/plan-evidence.js',
   'lib/host/plan-range.js',
+  'lib/host/plan-state.js',
   'lib/host/tui-actions.js',
   'lib/host/tui-integration.js',
   'lib/host/tui-scene.js',
@@ -250,7 +251,7 @@ const EXPECTED_PACK = [
 
 test('pack inventory: package.json files expands to the complete published tree', () => {
   assert.deepEqual(EXPECTED_PACK.slice().sort(), [...new Set(EXPECTED_PACK)].sort(), 'EXPECTED_PACK must be unique');
-  assert.equal(EXPECTED_PACK.length, 26, 'published entry count changed; update the frozen inventory deliberately');
+  assert.equal(EXPECTED_PACK.length, 27, 'published entry count changed; update the frozen inventory deliberately');
 
   const allFiles = walk(root);
   const packed = ['package.json', ...allFiles.filter((file) => file !== 'package.json' && isPacked(file))].sort();

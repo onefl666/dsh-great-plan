@@ -15,6 +15,7 @@ import {
   readUnlimitedBudgetEnabled,
   registerPlanEvidenceSection,
 } from '../../lib/host/plan-evidence.js';
+import { readPlanProjection, supportsPlanProjection } from '../../lib/host/plan-state.js';
 
 const AGENT = { session: { id: 'session-1' } };
 
@@ -60,17 +61,19 @@ test('guidance covers budgeting, brainstorming, evidence, handoff, and anti-fabr
   assert.match(PLAN_EVIDENCE_GUIDANCE, /Separate user requirements from your recommendations, assumptions, and unverified points/);
   assert.match(PLAN_EVIDENCE_GUIDANCE, /brief rationale, not step-by-step chain-of-thought/);
   assert.match(PLAN_EVIDENCE_GUIDANCE, /You are the Team Lead/);
-  assert.match(PLAN_EVIDENCE_GUIDANCE, /`spawn_teammate`/);
-  assert.match(PLAN_EVIDENCE_GUIDANCE, /at least 2 exploration teammates in parallel/);
+  assert.match(PLAN_EVIDENCE_GUIDANCE, /`subagent`/);
+  assert.match(PLAN_EVIDENCE_GUIDANCE, /`subagent_fork`/);
+  assert.equal(PLAN_EVIDENCE_GUIDANCE.includes('spawn_teammate'), false, 'the removed tool must not be named');
+  assert.match(PLAN_EVIDENCE_GUIDANCE, /at least 2 exploration subagents in parallel/);
   assert.match(PLAN_EVIDENCE_GUIDANCE, /one distinct, concrete scope/);
   assert.match(PLAN_EVIDENCE_GUIDANCE, /concise findings cited as path:line-range/);
   assert.match(PLAN_EVIDENCE_GUIDANCE, /Do not investigate their scopes yourself/);
   assert.match(PLAN_EVIDENCE_GUIDANCE, /collect all results and resolve conflicts/);
-  assert.match(PLAN_EVIDENCE_GUIDANCE, /1 separate planning teammate/);
+  assert.match(PLAN_EVIDENCE_GUIDANCE, /1 separate planning subagent/);
   assert.match(PLAN_EVIDENCE_GUIDANCE, /candidate plan from the consolidated evidence/);
   assert.match(PLAN_EVIDENCE_GUIDANCE, /Verify the evidence and the draft yourself/);
-  assert.match(PLAN_EVIDENCE_GUIDANCE, /unavailable or fails, say so in the plan and continue alone/);
-  assert.match(PLAN_EVIDENCE_GUIDANCE, /never invent teammate work/);
+  assert.match(PLAN_EVIDENCE_GUIDANCE, /delegation tools are unavailable or fail, say so and continue alone/);
+  assert.match(PLAN_EVIDENCE_GUIDANCE, /never invent subagent work/);
   assert.ok(PLAN_EVIDENCE_GUIDANCE.length > 400, 'guidance must carry substantial handoff instructions');
   assert.ok(PLAN_EVIDENCE_GUIDANCE.length < 2000, 'guidance must stay compact');
 });
@@ -102,7 +105,8 @@ test('the full guidance is exactly the default composition of its parts', () => 
   );
   assert.match(PLAN_BRAINSTORMING_GUIDANCE, /one concise question per turn/);
   assert.match(PLAN_BRAINSTORMING_GUIDANCE, /alternatives and tradeoffs/);
-  assert.match(PLAN_BRAINSTORMING_GUIDANCE, /spawn_teammate/);
+  assert.match(PLAN_BRAINSTORMING_GUIDANCE, /subagent/);
+  assert.equal(PLAN_BRAINSTORMING_GUIDANCE.includes('spawn_teammate'), false);
   assert.equal(PLAN_BRAINSTORMING_GUIDANCE.includes('Background:'), false);
   assert.equal(PLAN_BRAINSTORMING_GUIDANCE.includes('Handoff:'), false);
   assert.match(PLAN_HANDOFF_GUIDANCE, /Background:/);
@@ -110,7 +114,7 @@ test('the full guidance is exactly the default composition of its parts', () => 
   assert.match(PLAN_HANDOFF_GUIDANCE, /Handoff:/);
   assert.match(PLAN_HANDOFF_GUIDANCE, /invent/);
   assert.equal(PLAN_HANDOFF_GUIDANCE.includes('one concise question'), false);
-  assert.equal(PLAN_HANDOFF_GUIDANCE.includes('spawn_teammate'), false);
+  assert.equal(PLAN_HANDOFF_GUIDANCE.includes('subagent'), false);
   assert.equal(PLAN_UNLIMITED_BUDGET_GUIDANCE.includes('Evidence:'), false);
 });
 
@@ -157,6 +161,17 @@ function scopedAgent(state) {
 
 function projectionsOf(view) {
   return {
+    getProjections(session, keys) {
+      assert.equal(session, AGENT.session);
+      assert.deepEqual([...keys], ['plan']);
+      return { values: { plan: view } };
+    },
+  };
+}
+
+/** The 0.2.2-rc.3 read shape: `snapshot` before `getProjections` existed. */
+function legacyProjectionsOf(view) {
+  return {
     snapshot(session, keys) {
       assert.equal(session, AGENT.session);
       assert.deepEqual([...keys], ['plan']);
@@ -198,7 +213,13 @@ test('readPlanModeActive falls back to the plan projection view', () => {
   assert.equal(readPlanModeActive(AGENT, undefined, () => projectionsOf({ active: false, pending: true })), true);
   assert.equal(readPlanModeActive(AGENT, undefined, () => projectionsOf({ active: false, pending: false })), false);
   assert.equal(readPlanModeActive(AGENT, undefined, () => projectionsOf(undefined)), false);
-  assert.equal(readPlanModeActive(AGENT, undefined, () => ({ snapshot: () => ({ values: {} }) })), false);
+  assert.equal(readPlanModeActive(AGENT, undefined, () => ({ getProjections: () => ({ values: {} }) })), false);
+});
+
+test('readPlanModeActive reads both projection service generations', () => {
+  assert.equal(readPlanModeActive(AGENT, undefined, () => projectionsOf({ active: true })), true);
+  assert.equal(readPlanModeActive(AGENT, undefined, () => legacyProjectionsOf({ active: true })), true);
+  assert.equal(readPlanModeActive(AGENT, undefined, () => legacyProjectionsOf({ active: false })), false);
 });
 
 test('readPlanModeActive degrades to inactive when every source is missing or throws', () => {
@@ -313,7 +334,7 @@ test('missing services, agents, or state degrade to empty text', () => {
   assert.equal(section.text({ agent: null }), '');
 });
 
-test('registers great-plan:plan-evidence right after the native plan policy', () => {
+test('registers great-plan:plan-evidence right after the native plan sections', () => {
   const systemPrompt = createSystemPrompt();
   const planMode = planModeOf({ active: true });
   const dispose = registerPlanEvidenceSection({ systemPrompt, getPlanMode: () => planMode });
@@ -323,7 +344,7 @@ test('registers great-plan:plan-evidence right after the native plan policy', ()
   const [section] = systemPrompt.sections;
   assert.equal(section.name, PLAN_EVIDENCE_SECTION);
   assert.equal(section.name, 'great-plan:plan-evidence');
-  assert.equal(section.order, 501);
+  assert.equal(section.order, 502);
   assert.equal(typeof section.text, 'function');
   assert.equal(section.text({ agent: AGENT }), PLAN_EVIDENCE_GUIDANCE);
   assert.equal(section.text({}), '');
@@ -418,14 +439,14 @@ test('derives the order from the native plan policy position', () => {
   const systemPrompt = createSystemPrompt(777);
   registerPlanEvidenceSection({ systemPrompt, getPlanMode: () => undefined });
 
-  assert.equal(systemPrompt.sections[0].order, 778);
+  assert.equal(systemPrompt.sections[0].order, 779);
 });
 
 test('falls back to the static order when PLAN_POLICY is unresolved', () => {
   const systemPrompt = createSystemPrompt(Number.NaN);
   registerPlanEvidenceSection({ systemPrompt, getPlanMode: () => undefined });
 
-  assert.equal(PLAN_EVIDENCE_ORDER_FALLBACK, 501);
+  assert.equal(PLAN_EVIDENCE_ORDER_FALLBACK, 502);
   assert.equal(systemPrompt.sections[0].order, PLAN_EVIDENCE_ORDER_FALLBACK);
 });
 
@@ -513,7 +534,7 @@ test('apply registers the compact command, the evidence section, and the setting
   assert.equal(commands[0].name, 'great-plan-compact');
   assert.equal(sections.length, 1);
   assert.equal(sections[0].name, 'great-plan:plan-evidence');
-  assert.equal(sections[0].order, 501);
+  assert.equal(sections[0].order, 502);
   assert.equal(sections[0].text({ agent: AGENT }), PLAN_HANDOFF_GUIDANCE);
   assert.deepEqual(policies, [{ presentation: { auto: false }, owner: ctx.fiber }]);
 });
@@ -571,4 +592,35 @@ test('apply lets the evidence section fall back to the plan projection when plan
 
   assert.equal(sections.length, 1);
   assert.equal(sections[0].text({ agent: AGENT }), PLAN_EVIDENCE_GUIDANCE);
+});
+
+test('the shared plan-state reader supports both projection service generations', () => {
+  const session = AGENT.session;
+  assert.equal(supportsPlanProjection(undefined), false);
+  assert.equal(supportsPlanProjection(null), false);
+  assert.equal(supportsPlanProjection({}), false);
+  assert.equal(supportsPlanProjection({ getProjections() {} }), true);
+  assert.equal(supportsPlanProjection({ snapshot() {} }), true);
+
+  const state = { active: true, pending: false };
+  assert.deepEqual(readPlanProjection(projectionsOf(state), session), state);
+  assert.deepEqual(readPlanProjection(legacyProjectionsOf(state), session), state);
+  // 0.3.0-rc.1 wins when both generations happen to be exposed.
+  const both = {
+    getProjections: () => ({ values: { plan: { active: true } } }),
+    snapshot: () => ({ values: { plan: { active: false } } }),
+  };
+  assert.deepEqual(readPlanProjection(both, session), { active: true });
+  assert.equal(readPlanProjection({ getProjections: () => ({ values: {} }) }, session), undefined);
+  assert.equal(readPlanProjection(projectionsOf(state), undefined), undefined);
+  assert.equal(readPlanProjection({ getProjections: () => ({ values: { plan: { active: 'yes' } } }) }, session), undefined);
+});
+
+test('the shared plan-state reader lets a throwing read propagate to its caller', () => {
+  const throwing = {
+    getProjections() {
+      throw new Error('the projection service is unavailable');
+    },
+  };
+  assert.throws(() => readPlanProjection(throwing, AGENT.session), /projection service is unavailable/);
 });

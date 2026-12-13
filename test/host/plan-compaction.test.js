@@ -65,7 +65,7 @@ function commandDeps(overrides = {}) {
   return {
     calls,
     deps: {
-      getProjections: () => ({ snapshot: () => ({ values: { plan: { active: true } } }) }),
+      getProjections: () => ({ getProjections: () => ({ values: { plan: { active: true } } }) }),
       getCompaction: () => ({
         compactRegion: async (start, end) => {
           calls.push([start, end]);
@@ -228,7 +228,7 @@ test('a throwing host compaction read keeps its detail in the error text', async
 
 test('compact command refuses when plan mode is inactive', async () => {
   const { deps } = commandDeps({
-    getProjections: () => ({ snapshot: () => ({ values: { plan: { active: false } } }) }),
+    getProjections: () => ({ getProjections: () => ({ values: { plan: { active: false } } }) }),
   });
   const result = await createCompactCommand(deps).handler(invocation(standardEvents));
   assert.equal(result.kind, 'error');
@@ -459,7 +459,7 @@ test('static command failures use the exported message table', async () => {
   const cases = [
     [{ getProjections: () => undefined }, MESSAGES.planStateUnavailable],
     [{ getProjections: () => ({}) }, MESSAGES.planStateUnavailable],
-    [{ getProjections: () => ({ snapshot: () => ({ values: { plan: { active: false } } }) }) }, MESSAGES.planInactive],
+    [{ getProjections: () => ({ getProjections: () => ({ values: { plan: { active: false } } }) }) }, MESSAGES.planInactive],
     [{ getCompaction: () => undefined }, MESSAGES.backendUnavailable],
     [{ getCompaction: () => ({}) }, MESSAGES.backendUnavailable],
   ];
@@ -485,16 +485,41 @@ test('static command failures use the exported message table', async () => {
   );
 });
 
-test('an unreadable plan projection snapshot degrades to an error instead of throwing', async () => {
+test('an unreadable plan projection read degrades to an error instead of throwing', async () => {
   const { deps } = commandDeps({
     getProjections: () => ({
-      snapshot() {
+      getProjections() {
         throw new Error('projection exploded');
       },
     }),
   });
   const result = await createCompactCommand(deps).handler(invocation(standardEvents));
   assert.deepEqual(result, { kind: 'error', text: 'Plan state is unavailable: projection exploded' });
+});
+
+test('compact command reads the 0.2.2-era snapshot projection service', async () => {
+  const { deps, calls } = commandDeps({
+    getProjections: () => ({ snapshot: () => ({ values: { plan: { active: true } } }) }),
+  });
+  const result = await createCompactCommand(deps).handler(invocation(standardEvents));
+  assert.equal(result.kind, 'success');
+  assert.deepEqual(calls, [[20, 40]]);
+});
+
+test('compact command prefers getProjections over a legacy snapshot reader', async () => {
+  let snapshotReads = 0;
+  const { deps } = commandDeps({
+    getProjections: () => ({
+      getProjections: () => ({ values: { plan: { active: true } } }),
+      snapshot: () => {
+        snapshotReads += 1;
+        return { values: { plan: { active: false } } };
+      },
+    }),
+  });
+  const result = await createCompactCommand(deps).handler(invocation(standardEvents));
+  assert.equal(result.kind, 'success');
+  assert.equal(snapshotReads, 0);
 });
 
 test('a missing invocation degrades to a command error instead of throwing', async () => {
