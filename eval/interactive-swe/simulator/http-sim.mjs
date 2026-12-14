@@ -15,11 +15,19 @@ function truncate(text, limit = 500) {
 
 function readUsage(payload) {
   const usage = payload !== null && typeof payload === 'object' ? payload.usage ?? {} : {};
-  const inputTokens = usage.prompt_tokens ?? usage.input_tokens;
-  const outputTokens = usage.completion_tokens ?? usage.output_tokens;
+  const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const prompt = count(usage.prompt_tokens ?? usage.input_tokens);
+  const cacheReadTokens = count(usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens ?? usage.cache_read_input_tokens);
+  const cacheWriteTokens = count(usage.cache_creation_input_tokens);
+  const nativeUncached = count(usage.prompt_cache_miss_tokens);
+  const inputTokens = nativeUncached ?? (prompt !== null && cacheReadTokens !== null && prompt >= cacheReadTokens ? prompt - cacheReadTokens : null);
   return {
-    inputTokens: Number.isFinite(inputTokens) ? inputTokens : 0,
-    outputTokens: Number.isFinite(outputTokens) ? outputTokens : 0,
+    inputTokens,
+    outputTokens: count(usage.completion_tokens ?? usage.output_tokens),
+    cacheReadTokens,
+    cacheWriteTokens,
+    reasoningTokens: count(usage.completion_tokens_details?.reasoning_tokens),
+    totalTokens: count(usage.total_tokens),
   };
 }
 
@@ -80,7 +88,9 @@ export async function callOpenAiCompatible({
     raw = '';
   }
   if (response.ok === false) {
-    throw new Error(`simulator HTTP ${response.status ?? 'error'}: ${truncate(raw)}`);
+    let payload = null;
+    try { payload = JSON.parse(raw); } catch {}
+    throw Object.assign(new Error(`simulator HTTP ${response.status ?? 'error'}: ${truncate(raw)}`), { status: response.status ?? null, body: raw, rawUsage: payload?.usage ?? null, usage: readUsage(payload) });
   }
   let payload;
   try {
@@ -89,6 +99,10 @@ export async function callOpenAiCompatible({
     throw new Error(`simulator returned a non-JSON response: ${truncate(raw)}`);
   }
   const text = payload?.choices?.[0]?.message?.content;
-  if (typeof text !== 'string' || text.trim() === '') throw new Error('simulator returned no message text');
-  return { text, usage: readUsage(payload) };
+  const rawUsage = payload?.usage ?? null;
+  const usage = readUsage(payload);
+  if (typeof text !== 'string' || text.trim() === '') {
+    throw Object.assign(new Error('simulator returned no message text'), { rawUsage, usage });
+  }
+  return { text, usage, rawUsage, usageSemantics: 'uncached-input-cache-separate;unknown-cache-split-remains-null' };
 }

@@ -8,6 +8,8 @@ import {
   ARM_CONFIGS,
   ARM_NAMES,
   BASE_DISABLED_ROWS,
+  BASE_ENABLED_ROWS,
+  BASE_INSERTED_ROWS,
   BASE_PATCH_TEXT,
   CACHE_ENV,
   PEER_DEPENDENCIES,
@@ -109,10 +111,15 @@ test('profileFileContents describes the eval profile exactly', () => {
   assert.throws(() => profileFileContents({}));
 });
 
-test('BASE_PATCH_TEXT inserts the Team rows with the installed config', () => {
-  assert.match(BASE_PATCH_TEXT, /- insert:/);
-  assert.match(BASE_PATCH_TEXT, /- id: agent-team\n {6}name: '@deepseek-ai\/dsh-experimental-agent-team'\n {6}config:\n {8}maxMembers: 8\n {8}maxTasks: 256\n {8}maxMessageBytes: 65536\n {8}disposalTimeoutMs: 5000/);
-  assert.match(BASE_PATCH_TEXT, /- id: tool-agent-team\n {6}name: '@deepseek-ai\/dsh-experimental-tool-agent-team'\n {6}config:\n {8}freshProvider: spawn\n {8}forkProvider: fork/);
+test('BASE_PATCH_TEXT configures native Team rows and enables standard subagent tools', () => {
+  assert.doesNotMatch(BASE_PATCH_TEXT, /- insert:|experimental|maxMembers|maxMessageBytes|disposalTimeoutMs|freshProvider|forkProvider/);
+  assert.deepEqual(BASE_INSERTED_ROWS, []);
+  assert.match(BASE_PATCH_TEXT, /- id: agent-team\n {2}disabled: false\n {2}config:\n {4}maxTasks: 256\n {4}defaultEnabled: true/);
+  assert.match(BASE_PATCH_TEXT, /- id: tool-agent-team\n {2}disabled: false\n\n/);
+  for (const id of BASE_ENABLED_ROWS) {
+    assert.match(BASE_PATCH_TEXT, new RegExp(`- id: ${id}\\n {2}disabled: false\\n`));
+    assert.equal(BASE_DISABLED_ROWS.includes(id), false);
+  }
   for (const id of BASE_DISABLED_ROWS) {
     assert.match(BASE_PATCH_TEXT, new RegExp(`- id: ${id}\\n {2}disabled: true\\n`), `missing disable row ${id}`);
   }
@@ -132,16 +139,18 @@ test('armPatchText native disables the row and writes no config', () => {
   assert.equal(fs.readFileSync(armPatchPath('native'), 'utf8'), text);
 });
 
-test('armPatchText evidence restates all four fields with the evidence values', () => {
+test('armPatchText evidence restates all five fields with the evidence values', () => {
   const text = armPatchText('evidence');
   assertConfigLines(text);
   assert.deepEqual(armConfigValues(text), {
+    enableTuiIntegration: false,
     injectBrainstormingPrompt: false,
     injectUnlimitedBudgetPrompt: true,
     includeOriginalUserInstructions: true,
     includeMinimalRuntimeContext: true,
   });
   assert.deepEqual(Object.keys(ARM_CONFIGS.evidence), [
+    'enableTuiIntegration',
     'injectBrainstormingPrompt',
     'injectUnlimitedBudgetPrompt',
     'includeOriginalUserInstructions',
@@ -150,10 +159,11 @@ test('armPatchText evidence restates all four fields with the evidence values', 
   assert.equal(fs.readFileSync(armPatchPath('evidence'), 'utf8'), text);
 });
 
-test('armPatchText full restates all four fields as true', () => {
+test('armPatchText full keeps TUI off and the four prompt switches on', () => {
   const text = armPatchText('full');
   assertConfigLines(text);
   assert.deepEqual(armConfigValues(text), {
+    enableTuiIntegration: false,
     injectBrainstormingPrompt: true,
     injectUnlimitedBudgetPrompt: true,
     includeOriginalUserInstructions: true,
@@ -168,10 +178,11 @@ test('armPatchText rejects unknown arms', () => {
   assert.throws(() => armPatchPath('bogus'), /unknown arm/);
 });
 
-/** Assert the four required config rows appear in one exact order. */
+/** Assert the five required config rows appear in one exact order. */
 function assertConfigLines(text) {
   const fields = text.split('\n').filter((line) => /^ {4}[A-Za-z0-9_]+:/.test(line));
   assert.deepEqual(fields.map((line) => line.trim().split(':')[0]), [
+    'enableTuiIntegration',
     'injectBrainstormingPrompt',
     'injectUnlimitedBudgetPrompt',
     'includeOriginalUserInstructions',

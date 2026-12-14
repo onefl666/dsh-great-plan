@@ -10,6 +10,7 @@ import {
   ARM_CONFIGS,
   ARM_NAMES,
   BASE_DISABLED_ROWS,
+  BASE_ENABLED_ROWS,
   BASE_INSERTED_ROWS,
   PLUGIN_PACKAGE,
   PROFILE_NAME,
@@ -33,13 +34,17 @@ import {
  * @module profile/preflight
  */
 
-/** The four volatile Config fields the Great Plan bundle must expose. */
-export const EXPECTED_CONFIG_FIELDS = Object.freeze([
-  'injectBrainstormingPrompt',
-  'injectUnlimitedBudgetPrompt',
-  'includeOriginalUserInstructions',
-  'includeMinimalRuntimeContext',
-]);
+/** Defaults for all five volatile Config fields exposed by Great Plan. */
+export const EXPECTED_CONFIG_DEFAULTS = Object.freeze({
+  enableTuiIntegration: false,
+  injectBrainstormingPrompt: true,
+  injectUnlimitedBudgetPrompt: true,
+  includeOriginalUserInstructions: true,
+  includeMinimalRuntimeContext: true,
+});
+
+/** Ordered inventory used by structured and raw schema readers. */
+export const EXPECTED_CONFIG_FIELDS = Object.freeze(Object.keys(EXPECTED_CONFIG_DEFAULTS));
 
 /** Environment variable that overrides the installed CLI path. */
 export const CLI_ENV = 'DSH_CLI';
@@ -204,7 +209,7 @@ const SCHEMA_BRANCH_KEYS = Object.freeze([
  *
  * Schemastery wraps projected object schemas in `anyOf` branches, e.g.
  * `$defs.config77 = { default: {}, anyOf: [{ type: ['object','null'],
- * properties: { ...four fields } }] }`, so properties are not always on the
+ * properties: { ...five fields } }] }`, so properties are not always on the
  * definition node itself.
  *
  * @param {unknown} node Schema node.
@@ -311,7 +316,7 @@ function findRow(rows, id) {
 
 /**
  * Heuristic text fallback for a truncated or polluted schema dump: find the
- * `great-plan` row block and the four field snippets by regex. Never throws.
+ * `great-plan` row block and the five field snippets by regex. Never throws.
  *
  * @param {string} text Raw text.
  * @returns {{ row: object|null, fields: object[], diagnostics: object[], complete: boolean, raw: true }}
@@ -673,8 +678,22 @@ async function checkProfileSchema({ exec, cliPath, dshHome, cwd, env, timeoutMs 
   const blockers = [];
   const warnings = [];
   if (!result.ok) {
-    blockers.push(`profile schema dump failed (exit ${result.code ?? 'spawn-error'}): ${stderrTail(result.stderr)}`);
-    return { blockers, warnings, facts };
+    // The CLI exits non-zero whenever it prints diagnostics, even when the
+    // schema on stdout is complete. Treat warning-only stderr as a warning so
+    // benign composition notices cannot block a live run, and keep parsing the
+    // document below; every schema check still applies.
+    const stderrLines = (typeof result.stderr === 'string' ? result.stderr : '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '');
+    const warningsOnly = stderrLines.length > 0
+      && stderrLines.every((line) => /^dsh: warning:/i.test(line) || /^warning:/i.test(line));
+    if (!warningsOnly) {
+      blockers.push(`profile schema dump failed (exit ${result.code ?? 'spawn-error'}): ${stderrTail(result.stderr)}`);
+      return { blockers, warnings, facts };
+    }
+    warnings.push(`profile schema dump exited ${String(result.code)} with warnings only: ${stderrTail(result.stderr)}`);
+    facts.exitCodeWithWarningsOnly = true;
   }
   const findings = schemaFindings(result.stdout);
   facts.row = findings.row === null ? null : {
@@ -705,7 +724,8 @@ async function checkProfileSchema({ exec, cliPath, dshHome, cwd, env, timeoutMs 
   for (const name of EXPECTED_CONFIG_FIELDS) {
     const field = findings.fields.find((item) => item.name === name);
     if (field === undefined) continue;
-    if (field.default !== true) blockers.push(`great-plan Config.${name} default is ${String(field.default)} (expected true)`);
+    const expected = EXPECTED_CONFIG_DEFAULTS[name];
+    if (field.default !== expected) blockers.push(`great-plan Config.${name} default is ${String(field.default)} (expected ${expected})`);
     if (field.volatile !== true) blockers.push(`great-plan Config.${name} is not marked volatile`);
   }
   const unexpected = findings.fields.map((field) => field.name).filter((name) => !EXPECTED_CONFIG_FIELDS.includes(name));
@@ -770,6 +790,21 @@ async function checkCompose({ exec, cliPath, dshHome, cwd, env, timeoutMs, baseP
       for (const id of BASE_INSERTED_ROWS) {
         if (!rows.has(id)) armFacts.errors.push(`base row ${id} is missing`);
       }
+      for (const id of BASE_ENABLED_ROWS) {
+        const row = rows.get(id);
+        if (row === undefined) armFacts.errors.push(`base row ${id} is missing`);
+        else if (row.disabled !== false) armFacts.errors.push(`base row ${id} is not enabled`);
+      }
+      const teamConfig = rows.get('agent-team')?.config;
+      if (teamConfig?.maxTasks !== 256 || teamConfig?.defaultEnabled !== true) {
+        armFacts.errors.push('agent-team must set maxTasks=256 and defaultEnabled=true');
+      }
+      const removedTeamKeys = Object.keys(teamConfig ?? {}).filter((key) => !['maxTasks', 'defaultEnabled'].includes(key));
+      if (removedTeamKeys.length > 0) armFacts.errors.push(`agent-team has unsupported config keys: ${removedTeamKeys.join(', ')}`);
+      const toolTeamConfig = rows.get('tool-agent-team')?.config;
+      if (toolTeamConfig !== null && toolTeamConfig !== undefined && Object.keys(toolTeamConfig).length > 0) {
+        armFacts.errors.push('tool-agent-team must have no config keys');
+      }
       for (const id of BASE_DISABLED_ROWS) {
         const row = rows.get(id);
         if (row === undefined) armFacts.errors.push(`base row ${id} is missing`);
@@ -785,7 +820,7 @@ async function checkCompose({ exec, cliPath, dshHome, cwd, env, timeoutMs, baseP
         const expected = ARM_CONFIGS[arm];
         if (row.disabled === true) armFacts.errors.push(`${arm} arm disables the great-plan row`);
         if (row.config === null) {
-          armFacts.errors.push(`${arm} arm does not restate the four Config fields`);
+          armFacts.errors.push(`${arm} arm does not restate the five Config fields`);
         } else {
           const missing = Object.keys(expected).filter((key) => !Object.hasOwn(row.config, key));
           if (missing.length > 0) armFacts.errors.push(`${arm} arm does not restate: ${missing.join(', ')}`);

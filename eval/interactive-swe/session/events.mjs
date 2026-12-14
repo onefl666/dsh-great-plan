@@ -7,21 +7,17 @@
  * transcript (`questions.ndjson` / `plan-review.json`).
  */
 
+import { measureSession } from './measurement.mjs';
+
 export const PLAN_MODE_TOOL = 'exit_plan_mode';
 export const ASK_TOOL = 'ask_user_question';
 export const SPAWN_TOOL = 'spawn_teammate';
+export const DELEGATION_TOOLS = ['subagent', 'subagent_fork', SPAWN_TOOL];
 
 /** Session events wrap their payload in `data`; tolerate plain payloads for tests. */
 function dataOf(event) {
   if (event === null || typeof event !== 'object') return {};
   return event.data !== null && typeof event.data === 'object' ? event.data : event;
-}
-
-function readNumber(...values) {
-  for (const value of values) {
-    if (typeof value === 'number' && Number.isFinite(value)) return value;
-  }
-  return 0;
 }
 
 /** Join the text blocks of a message-like value. */
@@ -48,16 +44,6 @@ export function parseToolArguments(call) {
   } catch {
     return null;
   }
-}
-
-function usageOf(data) {
-  const usage = data.usage ?? data.message?.usage ?? {};
-  return {
-    inputTokens: readNumber(usage.inputTokens, usage.input, usage.promptTokens),
-    outputTokens: readNumber(usage.outputTokens, usage.output, usage.completionTokens),
-    cacheReadTokens: readNumber(usage.cacheReadTokens, usage.cacheRead, usage.cachedInputTokens),
-    cacheWriteTokens: readNumber(usage.cacheWriteTokens, usage.cacheWrite),
-  };
 }
 
 function toolResultText(data) {
@@ -106,12 +92,16 @@ export function extractSession(events) {
         facts.planModes.push(entry);
         break;
       }
-      case 'tool/call': {
+      case 'tool/call':
+      case 'tool/ptc-dispatch-start': {
+        const parent = facts.toolCalls.find(call => call.callId === data.rootCallId);
         const call = {
           seq,
-          turn: data.turn,
-          step: data.step,
-          callId: data.callId ?? data.id,
+          turn: data.turn ?? parent?.turn,
+          step: data.step ?? parent?.step,
+          callId: data.subCallId ?? data.callId ?? data.id,
+          nested: event.type === 'tool/ptc-dispatch-start',
+          parentCallId: data.parentCallId ?? null,
           name: data.name,
           args: parseToolArguments(data),
           argsRaw: typeof data.arguments === 'string' ? data.arguments : null,
@@ -120,28 +110,26 @@ export function extractSession(events) {
         facts.toolCalls.push(call);
         break;
       }
-      case 'tool/result': {
+      case 'tool/result':
+      case 'tool/ptc-dispatch': {
         const error = data.error;
         facts.toolResults.push({
           seq,
           turn: data.turn,
           step: data.step,
-          callId: data.callId ?? data.message?.callId ?? data.message?.toolCallId,
+          callId: data.subCallId ?? data.callId ?? data.message?.source?.callId ?? data.message?.callId ?? data.message?.toolCallId,
           name: data.name ?? data.message?.name,
-          isError: error !== undefined && error !== null,
+          isError: data.isError === true || data.message?.isError === true || (error !== undefined && error !== null),
           errorCode: error?.code ?? data.message?.error?.code,
+          meta: data.meta ?? null,
           text: toolResultText(data),
         });
         break;
       }
       case 'assistant/message': {
         const text = messageText(data.message);
-        const usage = usageOf(data);
+        const usage = data.usage ?? data.message?.usage ?? null;
         facts.assistantMessages.push({ seq, turn: data.turn, step: data.step, text, usage });
-        facts.usage.inputTokens += usage.inputTokens;
-        facts.usage.outputTokens += usage.outputTokens;
-        facts.usage.cacheReadTokens += usage.cacheReadTokens;
-        facts.usage.cacheWriteTokens += usage.cacheWriteTokens;
         break;
       }
       case 'system/message': {
@@ -188,6 +176,8 @@ export function extractSession(events) {
   }
   const lastMode = facts.planModes.at(-1);
   facts.planModeActive = lastMode === undefined ? false : lastMode.active === true;
+  facts.measurement = measureSession(events);
+  facts.usage = facts.measurement.usage;
   return facts;
 }
 

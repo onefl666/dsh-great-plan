@@ -28,6 +28,7 @@ import { normalizeTasks, selectTasks } from './tasks/schema.mjs';
 import { createSimulator } from './simulator/user-sim.mjs';
 import { runBatch } from './runner/runner.mjs';
 import { warmRepositories } from './runner/warm.mjs';
+import { readRunInputFiles } from './runner/input-files.mjs';
 import { scoreRun } from './score/aggregate.mjs';
 import { buildReport, renderCsv, renderMarkdown } from './score/report.mjs';
 import { judgeRun } from './judge/judge.mjs';
@@ -84,6 +85,8 @@ Run options:
   --concurrency <n>                  default: 1 (each worker needs a home)
   --resume                           skip tasks whose meta.status is ok
   --confirm-live                     required for a real model run
+  --comparison-file <file>            optional versioned local comparison JSON
+  --prices-file <file>                optional versioned local per-million price JSON
 
 Environment:
   GREAT_PLAN_EVAL_CACHE   cache root (default ~/.cache/great-plan-eval)
@@ -434,6 +437,7 @@ async function commandDryRun(options) {
 }
 
 async function commandRun(options) {
+  const runInputs = readRunInputFiles(options);
   if (!flag(options, 'confirm-live')) {
     return fail('run: refusing to start a live model run without --confirm-live', EXIT_BLOCKED);
   }
@@ -487,6 +491,7 @@ async function commandRun(options) {
     return fail(`run: run directory already exists (use --resume): ${runDir}`, EXIT_FAIL);
   }
   const manifest = await runBatch({
+    ...runInputs,
     tasks: selected,
     runId,
     runDir,
@@ -625,6 +630,7 @@ async function main(argv) {
     process.stdout.write(usage());
     return EXIT_OK;
   }
+  if (command !== 'run' && (options['comparison-file'] !== undefined || options['prices-file'] !== undefined)) return fail('--comparison-file and --prices-file are available only with run', EXIT_FAIL);
   try {
     return await handler(options);
   } catch (error) {

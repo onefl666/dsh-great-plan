@@ -239,7 +239,15 @@ function createActions(overrides = {}) {
       calls.compacts += 1;
       return { ok: true, message: 'Compacted 2 history items (~120 tokens).' };
     },
-    readPlanModeInstructions: async () => ({ texts: [], found: false, kind: undefined, pagesLoaded: 0 }),
+    readPlanModeInstructions: async () => ({
+      texts: [],
+      found: false,
+      kind: 'session-start',
+      pagesLoaded: 0,
+      complete: true,
+      reason: 'session-start',
+    }),
+    clearInstructionCache: () => {},
     dismissReview: async () => {
       calls.dismissals += 1;
     },
@@ -570,7 +578,14 @@ test('compaction success shows the transient status line, then approves', async 
 
 test('the clear view renders the plan, the block list and the char totals', async () => {
   const { actions, calls } = createActions({
-    readPlanModeInstructions: async () => ({ texts: ['do X', 'do Y'], found: true, kind: 'plan-mode', pagesLoaded: 0 }),
+    readPlanModeInstructions: async () => ({
+      texts: ['do X', 'do Y'],
+      found: true,
+      kind: 'plan-mode',
+      pagesLoaded: 0,
+      complete: true,
+      reason: 'boundary-confirmed',
+    }),
   });
   const dialog = mount(panel.ExecutionDialog);
   const props = hostProps({ actions, onClose: () => {} });
@@ -623,7 +638,10 @@ test('the clear view renders the plan, the block list and the char totals', asyn
   await confirm.props.onClick();
   assert.equal(calls.fresh.length, 1);
   const callsArgs = calls.fresh[0];
-  assert.deepEqual(callsArgs.instructions, ['do X', 'do Y']);
+  assert.equal(callsArgs.instructions, undefined);
+  assert.deepEqual(callsArgs.instructionRead.texts, ['do X', 'do Y']);
+  assert.equal(callsArgs.instructionRead.complete, true);
+  assert.equal(typeof callsArgs.reviewKey, 'string');
   assert.deepEqual(callsArgs.switches, {
     unlimitedBudget: false,
     includeOriginalInstructions: true,
@@ -647,7 +665,7 @@ test('the clear view disables confirm while instructions load and localizes a mi
   assert.ok(nodeText(node).includes('preview.loadingInstructions'));
   assert.equal(findUiButton(node, 'clear.confirm').props.disabled, true);
 
-  read.resolve({ texts: [], found: false, kind: undefined, pagesLoaded: 0 });
+  read.resolve({ texts: [], found: false, kind: 'session-start', pagesLoaded: 0, complete: true, reason: 'session-start' });
   await flush();
   node = dialog.render(props);
   assert.ok(nodeText(node).includes('preview.instructionsUnavailable'));
@@ -656,7 +674,7 @@ test('the clear view disables confirm while instructions load and localizes a mi
   assert.equal(excluded, 2, 'runtime and instructions blocks are excluded');
 });
 
-test('a rejected instruction read degrades to the unavailable copy', async () => {
+test('a rejected instruction read is incomplete and keeps confirm disabled', async () => {
   const { actions } = createActions({
     readPlanModeInstructions: async () => {
       throw new Error('no session binding');
@@ -668,8 +686,133 @@ test('a rejected instruction read degrades to the unavailable copy', async () =>
   findActionRow(node, 'panel.actions.clear.title').props.onClick();
   await flush();
   node = dialog.render(props);
-  assert.ok(nodeText(node).includes('preview.instructionsUnavailable'));
+  assert.ok(nodeText(node).includes('preview.instructionsIncomplete'));
+  assert.ok(nodeText(node).includes('preview.instructionsIncompleteReadFailed'));
+  assert.ok(nodeText(node).includes('preview.retryInstructions'));
+  assert.equal(findUiButton(node, 'clear.confirm').props.disabled, true);
+});
+
+test('an incomplete batch-limited read shows progress and exactly one continue action', async () => {
+  const second = deferred();
+  let reads = 0;
+  const { actions, calls } = createActions({
+    readPlanModeInstructions: () => {
+      reads += 1;
+      if (reads === 1) {
+        return Promise.resolve({ texts: ['partial'], found: true, kind: undefined, pagesLoaded: 8, complete: false, reason: 'batch-limit' });
+      }
+      return second.promise;
+    },
+  });
+  const dialog = mount(panel.ExecutionDialog);
+  const t = (key, params) => (params === undefined ? key : key + JSON.stringify(params));
+  const props = hostProps({ actions, onClose: () => {}, t });
+  let node = dialog.render(props);
+  findActionRow(node, 'panel.actions.clear.title').props.onClick();
+  await flush();
+  node = dialog.render(props);
+  assert.ok(nodeText(node).includes('preview.instructionsIncomplete'));
+  assert.ok(nodeText(node).includes('preview.instructionsIncompleteBatchLimit'));
+  assert.ok(nodeText(node).includes('"pages":8'), 'the batch page count is shown');
+  assert.ok(nodeText(node).includes('"count":1'), 'the loaded instruction count is shown');
+  assert.ok(nodeText(node).includes('preview.instructionsIncompleteHint'));
+  assert.equal(findUiButton(node, 'clear.confirm').props.disabled, true);
+  assert.ok(findUiButton(node, 'preview.continueInstructions'));
+  assert.equal(findUiButton(node, 'preview.retryInstructions'), undefined, 'batch limit renders only the continue action');
+  const instructionRow = findElements(node, (child) => child !== null && child.props?.className === 'gp-static-row'
+    && nodeText(child).includes('preview.block.instructions'))[0];
+  assert.ok(instructionRow);
+  assert.ok(nodeText(instructionRow).includes('preview.excluded'), 'partial instructions are not previewed as carried');
+  assert.equal(nodeText(node).includes('preview.instructionCount'), false);
+
+  findUiButton(node, 'preview.continueInstructions').props.onClick();
+  await flush();
+  node = dialog.render(props);
+  assert.ok(nodeText(node).includes('preview.instructionsIncomplete'), 'the recovery block stays mounted while loading');
+  const busyBlock = findElements(node, (child) => child !== null && child.props?.['aria-busy'] === true)[0];
+  assert.ok(busyBlock, 'the block is aria-busy while the next batch loads');
+  assert.equal(busyBlock.props.tabIndex, -1);
+
+  second.resolve({
+    texts: ['partial', 'completed'],
+    found: true,
+    kind: 'plan-mode',
+    pagesLoaded: 2,
+    complete: true,
+    reason: 'boundary-confirmed',
+  });
+  await flush();
+  node = dialog.render(props);
+  assert.equal(reads, 2, 'continue runs another page batch');
+  assert.equal(nodeText(node).includes('preview.instructionsIncomplete'), false);
+  assert.ok(nodeText(node).includes('preview.instructionCount'));
   assert.equal(findUiButton(node, 'clear.confirm').props.disabled, false);
+  await findUiButton(node, 'clear.confirm').props.onClick();
+  assert.equal(calls.fresh[0].instructionRead.complete, true);
+  assert.deepEqual(calls.fresh[0].instructionRead.texts, ['partial', 'completed']);
+});
+
+test('a send-time instructionsIncomplete error reopens the recovery block', async () => {
+  const failure = Object.assign(new Error('The plan-mode instructions have not been read completely.'), {
+    code: 'instructionsIncomplete',
+    params: { reason: 'stalled' },
+  });
+  const { actions } = createActions({
+    readPlanModeInstructions: async () => ({
+      texts: ['one'],
+      found: true,
+      kind: 'plan-mode',
+      pagesLoaded: 0,
+      complete: true,
+      reason: 'boundary-confirmed',
+    }),
+    createFreshExecution: async () => { throw failure; },
+  });
+  const dialog = mount(panel.ExecutionDialog);
+  const props = hostProps({ actions, onClose: () => {} });
+  let node = dialog.render(props);
+  findActionRow(node, 'panel.actions.clear.title').props.onClick();
+  await flush();
+  node = dialog.render(props);
+  await findUiButton(node, 'clear.confirm').props.onClick();
+  await flush();
+  node = dialog.render(props);
+  assert.ok(nodeText(node).includes('preview.instructionsIncomplete'));
+  assert.ok(nodeText(node).includes('preview.instructionsIncompleteStalled'), 'the send-time reason is shown');
+  assert.ok(nodeText(node).includes('preview.instructionsIncompleteHint'));
+  assert.ok(findUiButton(node, 'preview.retryInstructions'));
+  assert.equal(findUiButton(node, 'preview.continueInstructions'), undefined);
+  assert.equal(findUiButton(node, 'clear.confirm').props.disabled, true);
+  assert.ok(nodeText(node).includes('error.instructionsIncomplete'));
+});
+
+test('turning the instructions switch off allows confirm despite an incomplete read', async () => {
+  const { actions, calls } = createActions({
+    readPlanModeInstructions: async () => ({
+      texts: ['partial'],
+      found: true,
+      kind: undefined,
+      pagesLoaded: 1,
+      complete: false,
+      reason: 'read-failed',
+    }),
+  });
+  const dialog = mount(panel.ExecutionDialog);
+  const props = hostProps({ actions, onClose: () => {} });
+  let node = dialog.render(props);
+  findActionRow(node, 'panel.actions.clear.title').props.onClick();
+  await flush();
+  node = dialog.render(props);
+  assert.equal(findUiButton(node, 'clear.confirm').props.disabled, true);
+
+  findCheckbox(node, 'preview.switchInstructions').props.onChange(false);
+  node = dialog.render(props);
+  assert.ok(nodeText(node).includes('preview.noInstructions'));
+  assert.equal(findUiButton(node, 'clear.confirm').props.disabled, false);
+  await findUiButton(node, 'clear.confirm').props.onClick();
+  assert.equal(calls.fresh.length, 1);
+  assert.equal(calls.fresh[0].instructionRead, undefined, 'partial texts are never sent');
+  assert.equal(calls.fresh[0].switches.includeOriginalInstructions, false);
 });
 
 test('the clear view keeps the instructions switch off until the user turns it on', async () => {
@@ -677,7 +820,7 @@ test('the clear view keeps the instructions switch off until the user turns it o
   const { actions } = createActions({
     readPlanModeInstructions: async () => {
       reads += 1;
-      return { texts: ['do X'], found: true, kind: 'plan-mode', pagesLoaded: 0 };
+      return { texts: ['do X'], found: true, kind: 'plan-mode', pagesLoaded: 0, complete: true, reason: 'boundary-confirmed' };
     },
   });
   const dialog = mount(panel.ExecutionDialog);
@@ -746,7 +889,7 @@ test('the clear view gates confirm on the model-directory state', async () => {
 
 test('the clear view includes runtime context only with the Minimal preset', async () => {
   const { actions } = createActions({
-    readPlanModeInstructions: async () => ({ texts: [], found: false, kind: undefined, pagesLoaded: 0 }),
+    readPlanModeInstructions: async () => ({ texts: [], found: false, kind: 'session-start', pagesLoaded: 0, complete: true, reason: 'session-start' }),
   });
   const dialog = mount(panel.ExecutionDialog);
   const props = hostProps({ actions, currentPreset: 'minimal', onClose: () => {} });
@@ -768,6 +911,8 @@ test('the clear view warns when the first message is oversized', async () => {
       found: true,
       kind: 'plan-mode',
       pagesLoaded: 0,
+      complete: true,
+      reason: 'boundary-confirmed',
     }),
   });
   const dialog = mount(panel.ExecutionDialog);

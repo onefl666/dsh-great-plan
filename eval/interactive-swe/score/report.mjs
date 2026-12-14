@@ -13,6 +13,8 @@ import { ARMS } from './plan.mjs';
 import { expectedMarkers } from './plan.mjs';
 import { bootstrapMeanCI } from './bootstrap.mjs';
 import { mcnemar } from './mcnemar.mjs';
+import { summarizeMeasurements, pairedMeasurements, comparisonGuard } from './measurements.mjs';
+import { sumUsage } from '../session/measurement.mjs';
 
 /** Binary paired outcomes compared against the baseline arm. */
 const BINARY_FLAGS = [
@@ -123,6 +125,17 @@ function flattenTask(arm, run, task) {
     arm,
     runId: run.runId,
     runMode: run.runMode,
+    issueMode: run.issueMode ?? task?.issueMode,
+    comparison: run.manifest?.comparison ?? null,
+    observedModel: run.manifest?.model ?? null,
+    observedRuntime: run.manifest?.env ?? null,
+    observedToolRoster: task?.toolRoster?.checked === true ? task.toolRoster.tools : null,
+    observedConfig: run.manifest?.policy == null || run.manifest?.simulator == null || !Array.isArray(run.manifest?.patches) ? null : { policy: run.manifest.policy, simulator: run.manifest.simulator, patches: run.manifest.patches.map(patch => patch?.sha256 ?? null) },
+    taskFingerprint: task?.taskFingerprint ?? null,
+    measurement: task?.measurement ?? null,
+    accounting: task?.accounting ?? null,
+    hasPlan: plan.present === true || task?.hasPlan === true,
+    armIntegrity: { passed: plan.integrity?.ok === true || task?.armIntegrity?.passed === true },
     instanceId:
       typeof task?.instanceId === 'string' && task.instanceId !== '' ? task.instanceId : `unknown-${run.index}`,
     status: typeof task?.status === 'string' ? task.status : 'unknown',
@@ -203,6 +216,7 @@ function summarizeArm(arm, rows, runs, seed) {
   return {
     arm,
     runs: runs.map((run) => ({ runId: run.runId, runMode: run.runMode, taskCount: run.tasks.length })),
+    measurement: summarizeMeasurements(rows),
     tasks: taskCount,
     statuses: tally(rows.map((row) => row.status)),
     plans: {
@@ -262,12 +276,7 @@ function summarizeArm(arm, rows, runs, seed) {
       assumptionsRate: rate(rows.filter((row) => row.hasAssumptions).length, taskCount),
       assumptionsMean: round(mean(rows.map((row) => row.assumptionsCount))),
     },
-    usage: {
-      inputTokens: sumField(rows, (row) => row.usage?.inputTokens),
-      outputTokens: sumField(rows, (row) => row.usage?.outputTokens),
-      cacheReadTokens: sumField(rows, (row) => row.usage?.cacheReadTokens),
-      cacheWriteTokens: sumField(rows, (row) => row.usage?.cacheWriteTokens),
-    },
+    usage: sumUsage(rows.map(row => row.usage)),
     efficiency: {
       turnsMean: round(mean(rows.map((row) => row.turns))),
       toolCallsMean: round(mean(rows.map((row) => row.toolCalls))),
@@ -328,10 +337,16 @@ function buildCalibration(perArm, rowsByArm) {
 }
 
 /** Paired deltas of one arm against the baseline arm. */
-function buildPairedDeltas(baseline, arm, baselineRows, armRows) {
+function buildPairedDeltas(baseline, arm, baselineRows, armRows, seed) {
   const baselineById = new Map(baselineRows.map((row) => [row.instanceId, row]));
   const armById = new Map(armRows.map((row) => [row.instanceId, row]));
-  const sharedIds = [...baselineById.keys()].filter((id) => armById.has(id)).sort();
+  const shared = [...baselineById.keys()].filter((id) => armById.has(id)).sort();
+  const duplicated = id => baselineRows.filter(row => row.instanceId === id).length > 1 || armRows.filter(row => row.instanceId === id).length > 1;
+  const pairs = shared.filter(id => !duplicated(id)).map(id => [baselineById.get(id), armById.get(id)]);
+  const performance = pairedMeasurements(pairs, { seed });
+  for (const id of shared.filter(duplicated)) performance.rejected.push({ instanceId: id, status: 'blocked', reasons: ['duplicate-task-id'] });
+  if (performance.rejected.length > 0) performance.status = performance.n === 0 ? 'blocked' : 'partial';
+  const sharedIds = pairs.filter(([left, right]) => comparisonGuard(left, right).status === 'ok').map(([left]) => left.instanceId);
   const missingFromArm = [...baselineById.keys()].filter((id) => !armById.has(id)).sort();
   const missingFromBaseline = [...armById.keys()].filter((id) => !baselineById.has(id)).sort();
   const entry = {
@@ -339,7 +354,8 @@ function buildPairedDeltas(baseline, arm, baselineRows, armRows) {
     arm,
     pairedCount: sharedIds.length,
     status: sharedIds.length === 0 ? 'blocked' : 'computed',
-    reason: sharedIds.length === 0 ? 'no overlapping task ids between the two arms' : null,
+    reason: sharedIds.length === 0 ? (shared.length === 0 ? 'no overlapping task ids between the two arms' : 'comparison provenance is missing, incompatible, or duplicated') : null,
+    performance,
     missingFromArm,
     missingFromBaseline,
     binary: {},
@@ -462,8 +478,9 @@ function computeValidation(runs, armOrder, rowsByArm) {
   const missingManifests = runs
     .filter((run) => run.manifest === null)
     .map((run) => ({ index: run.index, runId: run.runId, arm: run.arm }));
-  const knownArms = new Set(runs.map((run) => run.arm));
-  const missingArms = ARMS.filter((arm) => !knownArms.has(arm));
+  const knownArms = new Set(runs.map((run) => run.sourceArm ?? run.arm));
+  const controlled = runs.length > 0 && runs.every(run => run.manifest?.comparison?.schemaVersion === 1);
+  const missingArms = controlled ? [] : ARMS.filter((arm) => !knownArms.has(arm));
   const unknownArms = [...knownArms].filter((arm) => !ARMS.includes(arm));
   const duplicates = [];
   for (const [arm, rows] of rowsByArm) {
@@ -482,7 +499,7 @@ function computeValidation(runs, armOrder, rowsByArm) {
       if (row.warnings.length > 0) taskWarnings.push({ arm, instanceId: row.instanceId, warnings: row.warnings });
     }
   }
-  const baseline = armOrder.includes('native') ? 'native' : armOrder[0] ?? null;
+  const baseline = armOrder.includes('baseline') ? 'baseline' : armOrder.includes('native') ? 'native' : armOrder[0] ?? null;
   const baselineIds = baseline === null ? new Set() : new Set((rowsByArm.get(baseline) ?? []).map((row) => row.instanceId));
   const unpairedTasks = {};
   for (const [arm, rows] of rowsByArm) {
@@ -537,7 +554,8 @@ export function buildReport(scoredRuns, { seed = 12345, now } = {}) {
     return {
       index,
       runId: manifest !== null && manifest.runId !== undefined ? manifest.runId : null,
-      arm,
+      arm: typeof manifest?.comparison?.variant === 'string' && manifest.comparison.variant !== '' ? manifest.comparison.variant : arm,
+      sourceArm: arm,
       runMode: manifest !== null && typeof manifest.runMode === 'string' ? manifest.runMode : null,
       issueMode: manifest !== null && typeof manifest.issueMode === 'string' ? manifest.issueMode : null,
       manifest,
@@ -559,7 +577,7 @@ export function buildReport(scoredRuns, { seed = 12345, now } = {}) {
   if (baseline !== null) {
     for (const arm of armOrder) {
       if (arm === baseline) continue;
-      paired.push(buildPairedDeltas(baseline, arm, rowsByArm.get(baseline) ?? [], rowsByArm.get(arm) ?? []));
+      paired.push(buildPairedDeltas(baseline, arm, rowsByArm.get(baseline) ?? [], rowsByArm.get(arm) ?? [], deterministicSeed));
     }
   }
 
@@ -599,6 +617,22 @@ export function buildReport(scoredRuns, { seed = 12345, now } = {}) {
         turns: row.turns,
         toolCalls: row.toolCalls,
         durationMs: row.durationMs,
+        measurementStatus: row.measurement?.status ?? 'legacy-unavailable',
+        wallTimeMs: row.measurement?.wallTimeMs ?? null,
+        llmMs: row.measurement?.stats?.llmMs ?? null,
+        toolMs: row.measurement?.stats?.toolMs ?? null,
+        ttftMs: row.measurement?.stats?.ttftMs ?? null,
+        decodeMs: row.measurement?.stats?.decodeMs ?? null,
+        inputTokens: row.measurement?.usage?.inputTokens ?? null,
+        outputTokens: row.measurement?.usage?.outputTokens ?? null,
+        cacheReadTokens: row.measurement?.usage?.cacheReadTokens ?? null,
+        cacheWriteTokens: row.measurement?.usage?.cacheWriteTokens ?? null,
+        agentCost: row.measurement?.costs?.agent ?? null,
+        simulatorCost: row.measurement?.costs?.simulator ?? null,
+        allAttemptsCost: row.accounting?.totalCost ?? null,
+        measurement: row.measurement,
+        accounting: row.accounting,
+        taskFingerprint: row.taskFingerprint,
         resolved: row.resolved,
         errorCount: row.errorCount,
       });
@@ -607,6 +641,7 @@ export function buildReport(scoredRuns, { seed = 12345, now } = {}) {
 
   const report = {
     schemaVersion: 1,
+    measurementVersion: 1,
     generatedAt: typeof now === 'string' ? now : new Date().toISOString(),
     seed: deterministicSeed,
     armOrder,
@@ -722,12 +757,36 @@ export function renderMarkdown(report) {
     lines.push(
       `| ${arm} | ${entry.citations.refs} | ${entry.citations.resolved} | ${entry.citations.ambiguous ?? 0} | ` +
         `${entry.citations.phantom} | ${fmt(entry.citations.refs / tasks)} | ${fmt(entry.planChars.mean)} | ` +
-        `${fmt(entry.delegation.spawnCalls / tasks)} | ${entry.usage.inputTokens} | ${entry.usage.outputTokens} | ` +
+         `${fmt(entry.delegation.spawnCalls / tasks)} | ${fmt(entry.usage.inputTokens)} | ${fmt(entry.usage.outputTokens)} | ` +
         `${fmt(entry.efficiency?.turnsMean)} | ${minutes === null ? '—' : minutes} |`,
     );
   }
   lines.push('');
 
+  lines.push('## Native measurement coverage and timing');
+  lines.push('');
+  lines.push('Wall time is measured per task attempt. Model and tool time are cumulative native totals across Sessions. Missing counters stay unknown. Historical totals lack whole-tree guarantees.');
+  lines.push('');
+  lines.push('| Variant | Complete | Incomplete | Legacy missing | Failed | Wall median ms | Wall p95 ms | Model median ms | Tool median ms |');
+  lines.push('|---|---|---|---|---|---|---|---|---|');
+  for (const arm of report.armOrder ?? []) {
+    const value = report.perArm[arm]?.measurement;
+    if (!value) continue;
+    lines.push(`| ${arm} | ${value.complete} | ${value.incomplete} | ${value.legacyMissing} | ${value.failed} | ${fmt(value.metrics.wallTimeMs.median)} | ${fmt(value.metrics.wallTimeMs.p95)} | ${fmt(value.metrics.llmMs.median)} | ${fmt(value.metrics.toolMs.median)} |`);
+  }
+  lines.push('');
+  lines.push('## Costs across all task attempts');
+  lines.push('');
+  lines.push('A qualified success has an ok status, a nonempty plan, matching arm markers, and complete measurement. Failed attempts remain in the numerator. Execution test success is reported separately.');
+  lines.push('');
+  lines.push('| Variant | Agent cost median | Simulator cost median | All-attempt cost | Qualified successes | Cost per qualified success | Currency |');
+  lines.push('|---|---|---|---|---|---|---|');
+  for (const arm of report.armOrder ?? []) {
+    const value = report.perArm[arm]?.measurement;
+    if (!value) continue;
+    lines.push(`| ${arm} | ${fmt(value.metrics.agentCost.median)} | ${fmt(value.metrics.simulatorCost.median)} | ${fmt(value.totalCost)} | ${value.qualifiedSuccesses} | ${fmt(value.costPerQualifiedSuccess)} | ${value.currency ?? 'unknown'} |`);
+  }
+  lines.push('');
   lines.push('## Paired deltas');
   lines.push('');
   if (!Array.isArray(report.paired) || report.paired.length === 0) {
@@ -736,15 +795,21 @@ export function renderMarkdown(report) {
     for (const pair of report.paired) {
       lines.push(`### ${pair.arm} vs ${pair.baseline}`);
       lines.push('');
+      if (pair.missingFromArm.length > 0) lines.push(`- Missing from ${pair.arm}: ${pair.missingFromArm.join(', ')}`);
+      if (pair.missingFromBaseline.length > 0) lines.push(`- Missing from ${pair.baseline}: ${pair.missingFromBaseline.join(', ')}`);
       if (pair.status !== 'computed') {
         lines.push(`- **${pair.status}**: ${pair.reason}`);
         lines.push('');
         continue;
       }
       lines.push(`- Paired tasks: ${pair.pairedCount}`);
-      if (pair.missingFromArm.length > 0) lines.push(`- Missing from ${pair.arm}: ${pair.missingFromArm.join(', ')}`);
-      if (pair.missingFromBaseline.length > 0) {
-        lines.push(`- Missing from ${pair.baseline}: ${pair.missingFromBaseline.join(', ')}`);
+      lines.push('');
+      lines.push('The compatibility guard permits intended source and prompt changes. Ratios use candidate divided by baseline. Differences use candidate minus baseline. Confidence intervals are seeded paired bootstrap intervals for the mean.');
+      lines.push('');
+      lines.push('| Measurement | n | Difference median | Difference p95 | Mean difference 95% CI | Ratio median | Mean ratio 95% CI | Missing pairs | Zero baselines |');
+      lines.push('|---|---|---|---|---|---|---|---|---|');
+      for (const [name, value] of Object.entries(pair.performance?.metrics ?? {})) {
+        lines.push(`| ${name} | ${value.difference.n} | ${fmt(value.difference.median)} | ${fmt(value.difference.p95)} | ${fmt(value.difference.ci95.low)} to ${fmt(value.difference.ci95.high)} | ${fmt(value.ratio.median)} | ${fmt(value.ratio.ci95.low)} to ${fmt(value.ratio.ci95.high)} | ${value.missingPairs} | ${value.zeroBaselinePairs} |`);
       }
       lines.push('');
       lines.push('| Outcome | n | baseline | arm | delta | b | c | McNemar p |');
@@ -835,6 +900,19 @@ const CSV_COLUMNS = [
   'assumptionsCount',
   'resolved',
   'errorCount',
+  'measurementStatus',
+  'wallTimeMs',
+  'llmMs',
+  'toolMs',
+  'ttftMs',
+  'decodeMs',
+  'inputTokens',
+  'outputTokens',
+  'cacheReadTokens',
+  'cacheWriteTokens',
+  'agentCost',
+  'simulatorCost',
+  'allAttemptsCost',
 ];
 
 /**

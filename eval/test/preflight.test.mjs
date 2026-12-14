@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import {
   DEFAULT_DSH_CLI,
+  EXPECTED_CONFIG_DEFAULTS,
   EXPECTED_CONFIG_FIELDS,
   parseDumpText,
   parseSchemaRows,
@@ -15,7 +16,7 @@ import {
 import {
   ARM_NAMES,
   BASE_DISABLED_ROWS,
-  BASE_INSERTED_ROWS,
+  BASE_ENABLED_ROWS,
   PLUGIN_PACKAGE,
   SCHEMASTERY_PACKAGE,
   SCHEMASTERY_SPEC,
@@ -42,7 +43,7 @@ function schemaDocument({
 } = {}) {
   const properties = {};
   for (const name of EXPECTED_CONFIG_FIELDS) {
-    const field = fields[name] ?? { default: true, volatile: true };
+    const field = fields[name] ?? { default: name !== 'enableTuiIntegration', volatile: true };
     properties[name] = {
       type: 'boolean',
       default: field.default,
@@ -50,7 +51,7 @@ function schemaDocument({
     };
   }
   const entries = [
-    { path: '/3', id: 'agent-team', name: '@deepseek-ai/dsh-experimental-agent-team', status: 'schema' },
+    { path: '/3', id: 'agent-team', name: '@deepseek-ai/dsh-agent-team', status: 'schema' },
     { path: '/4', id: 'web', name: '@deepseek-ai/dsh-web', status: 'absent' },
   ];
   if (includeRow) {
@@ -84,8 +85,8 @@ function schemaDocument({
 
 /** Build the exact real-world wrapped shape (anyOf inside a $defs.configN). */
 function realSchemaDocument() {
-  const field = () => ({
-    default: true,
+  const field = (defaultValue = true) => ({
+    default: defaultValue,
     'x-cordis': { volatile: true },
     anyOf: [{ type: 'boolean' }, { type: 'null' }],
   });
@@ -99,6 +100,7 @@ function realSchemaDocument() {
         anyOf: [{
           type: ['object', 'null'],
           properties: {
+            enableTuiIntegration: field(false),
             injectBrainstormingPrompt: field(),
             injectUnlimitedBudgetPrompt: field(),
             includeOriginalUserInstructions: field(),
@@ -140,8 +142,10 @@ function seedPeer(home, version = '3.18.5', location = 'profile') {
 function dumpForArm(arm, { breakEvidence = false } = {}) {
   const lines = ['# == @deepseek-ai/dsh-base'];
   lines.push('');
-  for (const id of BASE_INSERTED_ROWS) {
-    lines.push(`- id: ${id}`, '  name: demo-row', '');
+  for (const id of BASE_ENABLED_ROWS) {
+    lines.push(`- id: ${id}`, '  disabled: false');
+    if (id === 'agent-team') lines.push('  config:', '    maxTasks: 256', '    defaultEnabled: true');
+    lines.push('');
   }
   for (const id of BASE_DISABLED_ROWS) {
     lines.push(`- id: ${id}`, '  disabled: true', '');
@@ -163,12 +167,14 @@ function dumpForArm(arm, { breakEvidence = false } = {}) {
 function schemaArms() {
   return {
     evidence: {
+      enableTuiIntegration: false,
       injectBrainstormingPrompt: false,
       injectUnlimitedBudgetPrompt: true,
       includeOriginalUserInstructions: true,
       includeMinimalRuntimeContext: true,
     },
     full: {
+      enableTuiIntegration: false,
       injectBrainstormingPrompt: true,
       injectUnlimitedBudgetPrompt: true,
       includeOriginalUserInstructions: true,
@@ -219,7 +225,7 @@ function createFakeExec(routes) {
 }
 
 /** Standard machine route set for a healthy preflight run. */
-function healthyRoutes({ schema = schemaDocument(), armDumps = {}, gitStatus = '', gitFail = false, schemaFail = false } = {}) {
+function healthyRoutes({ schema = schemaDocument(), armDumps = {}, gitStatus = '', gitFail = false, schemaFail = false, schemaWarnings = false } = {}) {
   return [
     {
       match: (spec) => spec.command === 'git' && spec.args.join(' ') === '-C ' + spec.args[1] + ' rev-parse HEAD',
@@ -235,9 +241,19 @@ function healthyRoutes({ schema = schemaDocument(), armDumps = {}, gitStatus = '
     },
     {
       match: (spec) => spec.args?.includes('--dump-config-schema'),
-      respond: () => (schemaFail
-        ? { code: 1, stdout: '', stderr: 'dsh: failed to load profile' }
-        : { code: 0, stdout: JSON.stringify(schema, null, 2), stderr: '' }),
+      respond: () => {
+        if (schemaFail) return { code: 1, stdout: '', stderr: 'dsh: failed to load profile' };
+        // The installed CLI exits 1 whenever it prints diagnostics; the schema
+        // document on stdout is still complete.
+        if (schemaWarnings) {
+          return {
+            code: 1,
+            stdout: JSON.stringify(schema, null, 2),
+            stderr: 'dsh: warning: [/60] config/skillsUrls/items: transform callback validation and normalization are not executed or projected\ndsh: warning: [/110] config/activationSkills/items: regex validation deferred\n',
+          };
+        }
+        return { code: 0, stdout: JSON.stringify(schema, null, 2), stderr: '' };
+      },
     },
     {
       match: (spec) => spec.args?.includes('--dump-config'),
@@ -250,8 +266,9 @@ function healthyRoutes({ schema = schemaDocument(), armDumps = {}, gitStatus = '
   ];
 }
 
-test('EXPECTED_CONFIG_FIELDS is the frozen four-field inventory', () => {
+test('EXPECTED_CONFIG_FIELDS is the frozen five-field inventory', () => {
   assert.deepEqual(EXPECTED_CONFIG_FIELDS, [
+    'enableTuiIntegration',
     'injectBrainstormingPrompt',
     'injectUnlimitedBudgetPrompt',
     'includeOriginalUserInstructions',
@@ -259,6 +276,14 @@ test('EXPECTED_CONFIG_FIELDS is the frozen four-field inventory', () => {
   ]);
   assert.equal(Object.isFrozen(EXPECTED_CONFIG_FIELDS), true);
   assert.equal(DEFAULT_DSH_CLI, '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh');
+  assert.deepEqual(EXPECTED_CONFIG_DEFAULTS, {
+    enableTuiIntegration: false,
+    injectBrainstormingPrompt: true,
+    injectUnlimitedBudgetPrompt: true,
+    includeOriginalUserInstructions: true,
+    includeMinimalRuntimeContext: true,
+  });
+  assert.equal(Object.isFrozen(EXPECTED_CONFIG_DEFAULTS), true);
 });
 
 test('parseSchemaRows finds entry rows recursively and tolerates surrounding noise', () => {
@@ -290,7 +315,7 @@ test('schemaFindings resolves the great-plan row, config fields and diagnostics'
   assert.deepEqual(findings.fields.map((field) => field.name), [...EXPECTED_CONFIG_FIELDS]);
   for (const field of findings.fields) {
     assert.equal(field.present, true);
-    assert.equal(field.default, true);
+    assert.equal(field.default, field.name !== 'enableTuiIntegration');
     assert.equal(field.volatile, true);
   }
   assert.deepEqual(findings.diagnostics, [{ level: 'warning', path: '/9', message: 'lazy schema limitation' }]);
@@ -301,7 +326,7 @@ test('schemaFindings tolerates a missing row and unexpected extra fields', () =>
   assert.equal(missing.row, null);
   assert.deepEqual(missing.fields, []);
   const extra = schemaFindings(JSON.stringify(schemaDocument({ extraConfigProperties: { extraSwitch: { type: 'boolean', default: false } } })));
-  assert.equal(extra.fields.length, 5);
+  assert.equal(extra.fields.length, 6);
 });
 
 test('schemaFindings falls back to raw text for truncated output', () => {
@@ -310,6 +335,7 @@ test('schemaFindings falls back to raw text for truncated output', () => {
     '"entries": [',
     '  { "path": "/9", "id": "great-plan", "name": "@onefl666/dsh-great-plan", "status": "schema", "configRef": "#/$defs/config0" }',
     ']',
+    '"enableTuiIntegration": { "type": "boolean", "default": false, "x-cordis": { "volatile": true } }',
     '"injectBrainstormingPrompt": { "type": "boolean", "default": true, "x-cordis": { "volatile": true } }',
     '"injectUnlimitedBudgetPrompt": { "type": "boolean", "default": true, "x-cordis": { "volatile": true } }',
     '"includeOriginalUserInstructions": { "type": "boolean", "default": true, "x-cordis": { "volatile": true } }',
@@ -321,7 +347,7 @@ test('schemaFindings falls back to raw text for truncated output', () => {
   assert.deepEqual(findings.fields.map((field) => field.name), [...EXPECTED_CONFIG_FIELDS]);
   for (const field of findings.fields) {
     assert.equal(field.present, true);
-    assert.equal(field.default, true);
+    assert.equal(field.default, field.name !== 'enableTuiIntegration');
     assert.equal(field.volatile, true);
   }
   assert.equal(schemaFindings('nothing here').row, null);
@@ -456,6 +482,58 @@ test('preflight passes a healthy machine and checks the real invocations', async
   }
 });
 
+test('preflight accepts a schema dump that exits non-zero with warnings only', async (t) => {
+  const { workspace, root, result } = provisionedHome(t);
+  const cli = fakeCli(t);
+  const datasetFile = path.join(root, 'tasks.jsonl');
+  fs.writeFileSync(datasetFile, '{"instance_id":"demo"}\n');
+  const { exec } = createFakeExec(healthyRoutes({ schemaWarnings: true }));
+
+  const report = await preflight({
+    workspace,
+    cacheRoot: result.cacheRoot,
+    env: { DSH_CLI: cli, PATH: process.env.PATH },
+    exec,
+    compose: true,
+    checkProfile: true,
+    datasetFile,
+    diskFreeBytes: 10 * 1024 ** 3,
+    model: { provider: 'p', model: 'm' },
+    simulator: 'http:sim',
+  });
+
+  assert.deepEqual(report.blockers, []);
+  assert.equal(report.ok, true);
+  assert.equal(report.facts.schema.ok, true);
+  assert.equal(report.facts.schema.exitCode, 1);
+  assert.equal(report.facts.schema.exitCodeWithWarningsOnly, true);
+  assert.ok(report.warnings.some((line) => /warnings only/.test(line)));
+});
+
+test('preflight still blocks a schema dump whose stderr has a real error', async (t) => {
+  const { workspace, root, result } = provisionedHome(t);
+  const cli = fakeCli(t);
+  const datasetFile = path.join(root, 'tasks.jsonl');
+  fs.writeFileSync(datasetFile, '{"instance_id":"demo"}\n');
+  const { exec } = createFakeExec(healthyRoutes({ schemaFail: true }));
+
+  const report = await preflight({
+    workspace,
+    cacheRoot: result.cacheRoot,
+    env: { DSH_CLI: cli, PATH: process.env.PATH },
+    exec,
+    compose: true,
+    checkProfile: true,
+    datasetFile,
+    diskFreeBytes: 10 * 1024 ** 3,
+    model: { provider: 'p', model: 'm' },
+    simulator: 'http:sim',
+  });
+
+  assert.equal(report.ok, false);
+  assert.ok(report.blockers.some((line) => /schema dump failed/.test(line)));
+});
+
 test('preflight refuses the native arm when great-plan is not disabled', async (t) => {
   const { workspace, root, result } = provisionedHome(t);
   const cli = fakeCli(t);
@@ -479,7 +557,7 @@ test('preflight refuses the native arm when great-plan is not disabled', async (
   assert.match(report.blockers.join('\n'), /arm native: .*disable/);
 });
 
-test('preflight refuses an evidence arm that does not restate all four fields', async (t) => {
+test('preflight refuses an evidence arm that does not restate all five fields', async (t) => {
   const { workspace, root, result } = provisionedHome(t);
   const cli = fakeCli(t);
   const { exec } = createFakeExec(healthyRoutes({
@@ -521,6 +599,28 @@ test('preflight blocks when the base patch rows are not applied', async (t) => {
   assert.match(report.blockers.join('\n'), /arm full: .*row web is not disabled/);
 });
 
+test('preflight rejects disabled subagents and removed Team configuration', async (t) => {
+  const { workspace, root, result } = provisionedHome(t);
+  const cli = fakeCli(t);
+  const cases = [
+    [dumpForArm('full').replace('- id: tool-subagent\n  disabled: false', '- id: tool-subagent\n  disabled: true'), /tool-subagent is not enabled/],
+    [dumpForArm('full').replace('defaultEnabled: true', 'defaultEnabled: false'), /defaultEnabled=true/],
+    [dumpForArm('full').replace('    maxTasks: 256', '    maxTasks: 256\n    maxMembers: 8'), /unsupported config keys: maxMembers/],
+    [dumpForArm('full').replace('- id: tool-agent-team\n  disabled: false', '- id: tool-agent-team\n  disabled: false\n  config:\n    freshProvider: spawn'), /tool-agent-team must have no config keys/],
+    [dumpForArm('full').replace('    enableTuiIntegration: false\n', ''), /does not restate: enableTuiIntegration/],
+  ];
+  for (const [dump, expected] of cases) {
+    const report = await preflight({
+      workspace, cacheRoot: result.cacheRoot, env: { DSH_CLI: cli },
+      exec: createFakeExec(healthyRoutes({ armDumps: { full: dump } })).exec,
+      compose: true, datasetFile: path.join(root, 'absent.jsonl'),
+      checkDocker: false, diskFreeBytes: 10 * 1024 ** 3, model: 'p/m', simulator: 'fixture',
+    });
+    assert.equal(report.ok, false);
+    assert.match(report.blockers.join('\n'), expected);
+  }
+});
+
 test('preflight blocks on a bad schema row, defaults, or diagnostics', async (t) => {
   const { workspace, root, result } = provisionedHome(t);
   const cli = fakeCli(t);
@@ -550,6 +650,14 @@ test('preflight blocks on a bad schema row, defaults, or diagnostics', async (t)
     })).exec,
   });
   assert.match(badDefault.blockers.join('\n'), /injectBrainstormingPrompt default is false/);
+
+  const badTuiDefault = await preflight({
+    ...baseOptions,
+    exec: createFakeExec(healthyRoutes({
+      schema: schemaDocument({ fields: { enableTuiIntegration: { default: true, volatile: true } } }),
+    })).exec,
+  });
+  assert.match(badTuiDefault.blockers.join('\n'), /enableTuiIntegration default is true \(expected false\)/);
 
   const notVolatile = await preflight({
     ...baseOptions,
@@ -853,12 +961,12 @@ test('schemaFindings unwraps the real anyOf/$defs.configN projection', () => {
   assert.deepEqual(findings.fields.map((field) => field.name), [...EXPECTED_CONFIG_FIELDS]);
   for (const field of findings.fields) {
     assert.equal(field.present, true);
-    assert.equal(field.default, true);
+    assert.equal(field.default, field.name !== 'enableTuiIntegration');
     assert.equal(field.volatile, true);
   }
 });
 
-test('preflight reports schema ok with all four fields for the real wrapped shape', async (t) => {
+test('preflight reports schema ok with all five fields for the real wrapped shape', async (t) => {
   const { workspace, root, result } = provisionedHome(t);
   const cli = fakeCli(t);
   const report = await preflight({
@@ -876,8 +984,8 @@ test('preflight reports schema ok with all four fields for the real wrapped shap
   assert.deepEqual(report.blockers, []);
   assert.equal(report.ok, true);
   assert.equal(report.facts.schema.ok, true);
-  assert.equal(report.facts.schema.fields.length, 4);
-  assert.equal(report.facts.schema.fields.every((field) => field.default === true && field.volatile === true), true);
+  assert.equal(report.facts.schema.fields.length, 5);
+  assert.equal(report.facts.schema.fields.every((field) => field.default === (field.name !== 'enableTuiIntegration') && field.volatile === true), true);
 });
 
 test('preflight blocks when the schemastery peer is not installed', async (t) => {

@@ -8,7 +8,7 @@
  * keyword heuristic for the planning teammate. It reads only recorded facts;
  * no model or network is involved.
  */
-import { SPAWN_TOOL } from '../session/events.mjs';
+import { DELEGATION_TOOLS } from '../session/events.mjs';
 
 /** Keywords that identify a planning/drafting teammate in its name or prompt. */
 export const PLANNING_HINTS = /\b(plan|planning|planner|draft|candidate|synthesis|synthesi[sz]e|consolidat\w*)\b/i;
@@ -59,7 +59,7 @@ export function delegationStats({ session = null } = {}) {
   const toolCalls =
     session !== null && typeof session === 'object' && Array.isArray(session.toolCalls) ? session.toolCalls : [];
   const spawnCalls = toolCalls.filter(
-    (call) => call !== null && typeof call === 'object' && call.name === SPAWN_TOOL,
+    (call) => call !== null && typeof call === 'object' && DELEGATION_TOOLS.includes(call.name),
   );
 
   const names = [];
@@ -77,7 +77,7 @@ export function delegationStats({ session = null } = {}) {
     }
     const turn = call.turn ?? null;
     const step = call.step ?? null;
-    const key = `${turn ?? '?'}:${step ?? '?'}`;
+    const key = turn === null || step === null ? `unknown:${call.seq}` : `${turn}:${step}`;
     const group = groups.get(key) ?? { turn, step, count: 0, names: [] };
     group.count += 1;
     if (name !== null) group.names.push(name);

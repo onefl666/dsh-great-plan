@@ -21,6 +21,8 @@ export const DEFAULT_TIMEOUT_MS = 30 * 60 * 1000;
 export const DEFAULT_IDLE_SETTLE_MS = 8000;
 /** Default grace period for the shutdown RPC and child exit. */
 export const DEFAULT_SHUTDOWN_GRACE_MS = 5000;
+/** Tools whose child work continues after the parent turn ends. */
+export const SUBAGENT_TOOL_NAMES = Object.freeze(['subagent', 'subagent_fork']);
 /** How much stderr is kept in the result. */
 export const STDERR_TAIL_CHARS = 4000;
 
@@ -135,6 +137,7 @@ export function runSdkSession(options = {}) {
     questionPolicy,
     timeoutMs = DEFAULT_TIMEOUT_MS,
     idleSettleMs = DEFAULT_IDLE_SETTLE_MS,
+    childWaitMs = DEFAULT_IDLE_SETTLE_MS,
     spawnImpl = spawn,
     onFrame,
     shutdownGraceMs = DEFAULT_SHUTDOWN_GRACE_MS,
@@ -180,6 +183,7 @@ export function runSdkSession(options = {}) {
   let idleTimer = null;
   let overallTimer = null;
   let exitWaiters = [];
+  let subagentCalls = 0;
 
   return new Promise((resolve) => {
     function result() {
@@ -264,9 +268,22 @@ export function runSdkSession(options = {}) {
       return sawTurnEnd;
     }
 
+    /**
+     * How long quiet is tolerated before the run is considered finished.
+     *
+     * A `subagent` activation returns immediately while its child keeps
+     * working, so the parent legitimately goes idle with no further frames
+     * until the child notices. Waiting only the short settle window would end
+     * the task mid-collaboration, so delegated runs use the longer child wait.
+     */
+    function settleDelay() {
+      return subagentCalls > 0 ? Math.max(idleSettleMs, childWaitMs) : idleSettleMs;
+    }
+
     function touchIdle() {
       if (!idleEligible()) return;
       if (idleTimer !== null) clearTimeout(idleTimer);
+      const delay = settleDelay();
       idleTimer = setTimeout(() => {
         idleTimer = null;
         if (settled || pendingQuestions > 0) return;
@@ -274,9 +291,13 @@ export function runSdkSession(options = {}) {
           touchIdle();
           return;
         }
-        warnings.push(`observed idle for ${idleSettleMs}ms without session.query.completed`);
+        if (subagentCalls > 0) {
+          warnings.push(`observed idle for ${delay}ms after ${subagentCalls} subagent call(s) without session.query.completed`);
+        } else {
+          warnings.push(`observed idle for ${delay}ms without session.query.completed`);
+        }
         finishSettled(true);
-      }, idleSettleMs);
+      }, delay);
       idleTimer.unref?.();
     }
 
@@ -427,8 +448,9 @@ export function runSdkSession(options = {}) {
       }
       if (method === 'session.event') {
         const event = params?.event;
-        if (params?.sessionId === sessionId && event !== null && typeof event === 'object' && event.type === 'turn/end') {
-          sawTurnEnd = true;
+        if (params?.sessionId === sessionId && event !== null && typeof event === 'object') {
+          if (event.type === 'turn/end') sawTurnEnd = true;
+          if (event.type === 'tool/call' && SUBAGENT_TOOL_NAMES.includes(event.data?.name)) subagentCalls += 1;
         }
         return;
       }

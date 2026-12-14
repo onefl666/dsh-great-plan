@@ -148,7 +148,7 @@ test('collectPlanModeInstructions keeps every real user text after the latest pl
   );
 });
 
-test('the latest plan-mode marker wins over an earlier plan command', () => {
+test('a plan command keeps the initiating user text across the committing marker', () => {
   const entries = [
     event('command/run', { name: 'plan', args: 'command request' }, 1),
     userMessage('command request', 2),
@@ -158,7 +158,11 @@ test('the latest plan-mode marker wins over an earlier plan command', () => {
   ];
   const start = actions.findPlanModeStart(entries);
   assert.equal(start.kind, 'plan-mode');
-  assert.deepEqual(actions.collectPlanModeInstructions(entries, start), ['current plan message']);
+  assert.equal(start.index, 0);
+  assert.deepEqual(
+    actions.collectPlanModeInstructions(entries, start),
+    ['command request', 'old plan message', 'current plan message'],
+  );
 });
 
 test('a /plan off command is not treated as a plan-mode start', () => {
@@ -171,11 +175,11 @@ test('a /plan off command is not treated as a plan-mode start', () => {
   assert.equal(start.kind, 'plan-mode');
 });
 
-test('a plan command without a following user message falls back to its arguments', () => {
+test('a plan command never appends its own arguments as a second instruction', () => {
   const entries = [event('command/run', { name: 'plan', args: 'do the work' }, 1)];
   const start = actions.findPlanModeStart(entries);
   assert.equal(start.kind, 'plan-command');
-  assert.deepEqual(actions.collectPlanModeInstructions(entries, start), ['do the work']);
+  assert.deepEqual(actions.collectPlanModeInstructions(entries, start), []);
 });
 
 test('findPlanModeStart leaves the current turn as a separate last-resort marker', () => {
@@ -229,12 +233,13 @@ test('/plan off followed by a new /plan command starts a new episode', () => {
     event('plan/mode', { active: true }, 1),
     userMessage('first episode', 2),
     event('command/run', { name: 'plan', args: 'off' }, 3),
-    event('command/run', { name: 'plan', args: 'second request' }, 4),
-    userMessage('second episode', 5),
+    event('plan/mode', { active: false }, 4),
+    event('command/run', { name: 'plan', args: 'second request' }, 5),
+    userMessage('second episode', 6),
   ];
   const start = actions.findPlanModeStart(entries);
   assert.equal(start.kind, 'plan-command');
-  assert.equal(start.index, 3);
+  assert.equal(start.index, 4);
   assert.equal(start.args, 'second request');
   assert.deepEqual(actions.collectPlanModeInstructions(entries, start), ['second episode']);
 });
@@ -248,7 +253,7 @@ test('a command inside an active episode does not move the start past earlier te
   ];
   const start = actions.findPlanModeStart(entries);
   assert.equal(start.kind, 'plan-mode');
-  assert.equal(start.index, 1);
+  assert.equal(start.index, 0);
   assert.deepEqual(actions.collectPlanModeInstructions(entries, start), ['earlier request']);
 });
 
@@ -281,6 +286,8 @@ test('readPlanModeInstructions reads the binding and loads older pages until it 
     found: true,
     kind: 'plan-mode',
     pagesLoaded: 1,
+    complete: true,
+    reason: 'boundary-confirmed',
   });
 });
 
@@ -321,13 +328,19 @@ test('readPlanModeInstructions loads past a turn start until it finds the plan-m
     found: true,
     kind: 'plan-mode',
     pagesLoaded: 1,
+    complete: true,
+    reason: 'boundary-confirmed',
   });
 });
 
-test('readPlanModeInstructions degrades safely without a binding or when loading fails', async () => {
-  const empty = { texts: [], found: false, kind: undefined, pagesLoaded: 0 };
-  assert.deepEqual(await actions.readPlanModeInstructions({}, 'session-1'), empty);
-  assert.deepEqual(await actions.readPlanModeInstructions({ sessions: { binding: () => undefined } }, 'session-1'), empty);
+test('readPlanModeInstructions reports an unreadable source and a failed page read', async () => {
+  const missing = await actions.readPlanModeInstructions({}, 'session-1');
+  assert.equal(missing.complete, false);
+  assert.equal(missing.reason, 'source-unavailable');
+  assert.deepEqual(missing.texts, []);
+  const unbound = await actions.readPlanModeInstructions({ sessions: { binding: () => undefined } }, 'session-1');
+  assert.equal(unbound.complete, false);
+  assert.equal(unbound.reason, 'source-unavailable');
 
   let calls = 0;
   const failing = {
@@ -343,7 +356,7 @@ test('readPlanModeInstructions degrades safely without a binding or when loading
   };
   assert.deepEqual(
     await actions.readPlanModeInstructions({ sessions: { binding: () => failing } }, 'session-1'),
-    { texts: ['already loaded'], found: true, kind: undefined, pagesLoaded: 0 },
+    { texts: ['already loaded'], found: true, kind: undefined, pagesLoaded: 0, complete: false, reason: 'read-failed' },
   );
   assert.equal(calls, 1);
 
@@ -353,7 +366,7 @@ test('readPlanModeInstructions degrades safely without a binding or when loading
   };
   assert.deepEqual(
     await actions.readPlanModeInstructions({ sessions: { binding: () => throwingSource } }, 'session-1'),
-    empty,
+    { texts: [], found: false, kind: undefined, pagesLoaded: 0, complete: false, reason: 'read-failed' },
   );
 });
 
@@ -914,6 +927,7 @@ test('ActionError carries the frozen code, params, and English fallback message'
   assert.deepEqual(actions.ACTION_ERROR_CODES, [
     'emptyPlan',
     'reviewGone',
+    'instructionsIncomplete',
     'createSessionFailed',
     'modelApplyFailed',
     'startSessionFailed',
@@ -1018,7 +1032,7 @@ test('readPlanModeInstructions reports the start kind and pages loaded', async (
   };
   assert.deepEqual(
     await actions.readPlanModeInstructions({ sessions: { binding: () => bindingOf(commandWindow) } }, 'session-1'),
-    { texts: ['do the work'], found: true, kind: 'plan-command', pagesLoaded: 0 },
+    { texts: [], found: false, kind: 'plan-command', pagesLoaded: 0, complete: true, reason: 'boundary-confirmed' },
   );
 
   const turnWindow = {
@@ -1027,7 +1041,7 @@ test('readPlanModeInstructions reports the start kind and pages loaded', async (
   };
   assert.deepEqual(
     await actions.readPlanModeInstructions({ sessions: { binding: () => bindingOf(turnWindow) } }, 'session-1'),
-    { texts: ['latest request'], found: true, kind: 'turn-start', pagesLoaded: 0 },
+    { texts: ['latest request'], found: true, kind: 'session-start', pagesLoaded: 0, complete: true, reason: 'session-start' },
   );
 
   const unmarkedWindow = {
@@ -1036,23 +1050,30 @@ test('readPlanModeInstructions reports the start kind and pages loaded', async (
   };
   assert.deepEqual(
     await actions.readPlanModeInstructions({ sessions: { binding: () => bindingOf(unmarkedWindow) } }, 'session-1'),
-    { texts: ['latest request'], found: true, kind: undefined, pagesLoaded: 0 },
+    { texts: ['older task', 'latest request'], found: true, kind: 'session-start', pagesLoaded: 0, complete: true, reason: 'session-start' },
   );
 
   const emptyWindow = { entries: [], hasMore: false };
   assert.deepEqual(
     await actions.readPlanModeInstructions({ sessions: { binding: () => bindingOf(emptyWindow) } }, 'session-1'),
-    { texts: [], found: false, kind: undefined, pagesLoaded: 0 },
+    { texts: [], found: false, kind: 'session-start', pagesLoaded: 0, complete: true, reason: 'session-start' },
   );
 });
 
 test('readPlanModeInstructions caps older-page loads at maxPages and at the default', async () => {
   let calls = 0;
+  let pages = 0;
   const binding = {
-    eventSource: { getSnapshot: () => ({ entries: [], hasMore: true }) },
+    eventSource: {
+      getSnapshot: () => ({
+        entries: Array.from({ length: pages }, (_value, index) => event('turn/start', { turn: index + 1 }, index + 1)),
+        hasMore: pages < 50,
+      }),
+    },
     session: {
       async loadOlder() {
         calls += 1;
+        pages += 1;
       },
     },
   };
@@ -1060,17 +1081,19 @@ test('readPlanModeInstructions caps older-page loads at maxPages and at the defa
 
   const capped = await actions.readPlanModeInstructions(ctx, 'session-1', { maxPages: 3 });
   assert.equal(calls, 3);
-  assert.deepEqual(capped, { texts: [], found: false, kind: undefined, pagesLoaded: 3 });
+  assert.deepEqual(capped, { texts: [], found: false, kind: undefined, pagesLoaded: 3, complete: false, reason: 'batch-limit' });
 
   calls = 0;
+  pages = 0;
   const defaulted = await actions.readPlanModeInstructions(ctx, 'session-1');
   assert.equal(calls, 8);
   assert.equal(defaulted.pagesLoaded, 8);
 
   calls = 0;
+  pages = 0;
   assert.deepEqual(
     await actions.readPlanModeInstructions(ctx, 'session-1', { maxPages: 0 }),
-    { texts: [], found: false, kind: undefined, pagesLoaded: 0 },
+    { texts: [], found: false, kind: undefined, pagesLoaded: 0, complete: false, reason: 'batch-limit' },
   );
   assert.equal(calls, 0);
 });
@@ -1093,7 +1116,7 @@ test('readPlanModeInstructions aborts between older-page loads', async () => {
       'session-1',
       { signal: preAbortedController.signal, maxPages: 4 },
     ),
-    { texts: ['visible text'], found: true, kind: undefined, pagesLoaded: 0 },
+    { texts: ['visible text'], found: true, kind: undefined, pagesLoaded: 0, complete: false, reason: 'cancelled' },
   );
   assert.equal(calls, 0);
 
@@ -1124,6 +1147,8 @@ test('readPlanModeInstructions aborts between older-page loads', async () => {
   );
   assert.equal(resumedCalls, 1);
   assert.equal(midResult.pagesLoaded, 1);
+  assert.equal(midResult.complete, false);
+  assert.equal(midResult.reason, 'cancelled');
   assert.equal(midResult.texts.includes('after the aborted page'), true);
 });
 
@@ -1146,7 +1171,14 @@ test('readPlanModeInstructions stops when a page refresh throws', async () => {
   };
   const result = await actions.readPlanModeInstructions({ sessions: { binding: () => binding } }, 'session-1');
   assert.equal(calls, 1);
-  assert.deepEqual(result, { texts: ['first page'], found: true, kind: undefined, pagesLoaded: 1 });
+  assert.deepEqual(result, {
+    texts: ['first page'],
+    found: true,
+    kind: undefined,
+    pagesLoaded: 1,
+    complete: false,
+    reason: 'read-failed',
+  });
 });
 
 // ------------------------------------------------------------ Intl caching ----
@@ -1438,7 +1470,7 @@ test('createFreshExecution prompts, then cancels the old session before opening 
   assert.equal(harness.state.promptMode, 'queue');
   assert.ok(harness.state.promptSignal instanceof AbortSignal);
   assert.equal(harness.prompts.length, 1);
-  assert.match(harness.prompts[0][0].text, /reused plan-mode instruction/);
+  assert.match(harness.prompts[0][0].text, /original request/);
   assert.deepEqual(harness.archived, []);
 });
 
@@ -1836,7 +1868,7 @@ test('createFreshExecution defaults partial this-run switches on and reads from 
   assert.deepEqual(result, { sessionId: 'new-session', cancelError: undefined });
   const text = harness.prompts[0][0].text;
   assert.match(text, /Token budget: unlimited/);
-  assert.match(text, /reused plan-mode instruction/);
+  assert.match(text, /original request/);
   assert.equal(text.includes('<fresh-session-context>'), false);
 
   const bound = freshExecutionHarness();
@@ -1848,17 +1880,31 @@ test('createFreshExecution defaults partial this-run switches on and reads from 
   assert.equal(bound.prompts[0][0].text.includes('reused plan-mode instruction'), false);
 });
 
-test('createFreshExecution reuses preview instructions without reading the session again', async () => {
-  const harness = freshExecutionHarness({ bindingThrows: true });
+test('createFreshExecution ignores supplied preview texts in favor of the send-time read', async () => {
+  const harness = freshExecutionHarness();
   const result = await actions.createFreshExecution(freshExecutionArgs(harness.ctx, {
-    instructions: ['previewed instruction', '   ', 42],
+    instructions: ['stale preview text'],
     readPromptSwitches: () => ({ unlimitedBudget: false, includeOriginalInstructions: true, includeMinimalContext: false }),
+    switches: { unlimitedBudget: false, includeOriginalInstructions: true, includeMinimalContext: false },
   }));
-  assert.deepEqual(result, { sessionId: 'new-session', cancelError: 'binding failed' });
+  assert.deepEqual(result, { sessionId: 'new-session', cancelError: undefined });
   const text = harness.prompts[0][0].text;
-  assert.match(text, /previewed instruction/);
-  assert.equal(text.includes('42'), false);
-  assert.equal(text.includes('original request'), false);
+  assert.match(text, /original request/);
+  assert.equal(text.includes('stale preview text'), false, 'previewed texts are never sent');
+});
+
+test('createFreshExecution fails when the send-time read cannot prove completeness', async () => {
+  const harness = freshExecutionHarness({ bindingThrows: true });
+  await assert.rejects(
+    () => actions.createFreshExecution(freshExecutionArgs(harness.ctx, {
+      instructions: ['stale preview text'],
+      readPromptSwitches: () => ({ unlimitedBudget: false, includeOriginalInstructions: true, includeMinimalContext: false }),
+      switches: { unlimitedBudget: false, includeOriginalInstructions: true, includeMinimalContext: false },
+    })),
+    (error) => error.code === 'instructionsIncomplete' && error.params.reason === 'read-failed',
+  );
+  assert.equal(harness.log.includes('prompt'), false);
+  assert.deepEqual(harness.archived, [{ id: 'new-session', options: { stopActivity: true } }]);
 });
 
 // ------------------------------------------------------------ createActions ----
@@ -1903,6 +1949,8 @@ test('createActions exposes the frozen action face and binds the session', async
     found: true,
     kind: 'plan-mode',
     pagesLoaded: 0,
+    complete: true,
+    reason: 'boundary-confirmed',
   });
 
   assert.deepEqual(await face.runCompactCommand({}), { ok: true, message: 'ok' });

@@ -249,11 +249,11 @@ test('runTask marks a missing required tool as protocol_error', async (t) => {
     home: path.join(root, 'home'),
     dryRun: true,
     model: MODEL,
-    omitTools: ['spawn_teammate'],
+    omitTools: ['subagent'],
   });
   assert.equal(meta.status, 'protocol_error');
   assert.equal(meta.failureKind, 'tool-roster');
-  assert.deepEqual(meta.toolRoster.missing, ['spawn_teammate']);
+  assert.deepEqual(meta.toolRoster.missing, ['subagent']);
 });
 
 test('runTask dry-run execute mode approves, captures a patch, and records a prediction', async (t) => {
@@ -659,4 +659,14 @@ test('runTask with an unconfigured simulator marks asks cancelled without a cap 
   const questions = readJsonl(path.join(taskDirFor(root, task), 'questions.ndjson'));
   assert.equal(questions[0].decision, 'cancel');
   assert.equal(questions[0].capHit, false);
+});
+
+test('detectAppVersion reads the installed DSH version and never guesses', async () => {
+  const { detectAppVersion } = await import('../interactive-swe/runner/runner.mjs');
+  const calls = [];
+  const fake = (result) => async (spec) => { calls.push(spec); return result; };
+  assert.equal(await detectAppVersion(fake({ code: 0, stdout: '0.3.0-rc.1\n', stderr: '' }), '/cli'), '0.3.0-rc.1');
+  assert.deepEqual(calls[0].args, ['--version']);
+  assert.equal(await detectAppVersion(fake({ code: 0, stdout: 'not a version', stderr: '' }), '/cli'), null);
+  assert.equal(await detectAppVersion(async () => { throw new Error('spawn failed'); }, '/cli'), null);
 });

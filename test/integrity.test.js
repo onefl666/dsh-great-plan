@@ -380,7 +380,7 @@ test('every t() key exists in both dictionaries and no dictionary key is dead', 
 
   // Dynamic families: keys produced through data tables rather than literals.
   const codes = actions.ACTION_ERROR_CODES;
-  assert.equal(codes.length, 8, 'ACTION_ERROR_CODES changed; update the cross-file expectations');
+  assert.equal(codes.length, 9, 'ACTION_ERROR_CODES changed; update the cross-file expectations');
   for (const code of codes) used.add(`error.${code}`);
 
   const blocks = actions.describeFreshPrompt({ plan: '# Plan' }).blocks;
@@ -413,7 +413,7 @@ test('every t() key exists in both dictionaries and no dictionary key is dead', 
 
   const dictionaryKeys = Object.keys(zh);
   assert.deepEqual(Object.keys(en).slice().sort(), dictionaryKeys.slice().sort(), 'zh and en dictionaries must declare the same keys');
-  assert.equal(dictionaryKeys.length, 131, 'dictionary key count changed; update the frozen inventory deliberately');
+  assert.equal(dictionaryKeys.length, 142, 'dictionary key count changed; update the frozen inventory deliberately');
   assert.equal(used.size, dictionaryKeys.length, 'every dictionary key must be used exactly by the known key families');
   assert.deepEqual(dictionaryKeys.filter((key) => !used.has(key)).sort(), [], 'dead dictionary keys');
 

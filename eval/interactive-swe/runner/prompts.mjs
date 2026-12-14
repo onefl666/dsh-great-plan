@@ -10,6 +10,16 @@
 export const PLAN_COMMAND = '/plan';
 
 /**
+ * Closing requirement appended to every plan-mode task input.
+ *
+ * Deep delegation can consume an entire turn; without an explicit closing
+ * requirement a model can end the turn after reporting findings and never ask
+ * for the plan review, which leaves the run with no plan to score. Every arm
+ * receives the same sentence, so it is part of the task input, not a treatment.
+ */
+export const PLAN_SUBMIT_REQUIREMENT = 'When the investigation is enough, submit your implementation plan with the exit_plan_mode tool. Do not end the turn before the plan is submitted.';
+
+/**
  * Validate one text payload for the SDK query.
  *
  * @param {string} text raw input text
@@ -32,7 +42,7 @@ export function assertSingleTextBlock(text) {
  * @returns {string} the command line for one SDK text block
  */
 export function buildPlanInput(issueText) {
-  return `${PLAN_COMMAND} ${assertSingleTextBlock(issueText)}`;
+  return `${PLAN_COMMAND} ${assertSingleTextBlock(issueText)}\n\n${PLAN_SUBMIT_REQUIREMENT}`;
 }
 
 /**

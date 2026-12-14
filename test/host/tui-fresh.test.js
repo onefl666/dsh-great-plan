@@ -164,13 +164,131 @@ test('readPlanModeInstructionsFromSession reads the full snapshot and degrades s
     texts: ['one', 'two'],
     found: true,
     kind: 'plan-mode',
+    pagesLoaded: 0,
+    complete: true,
+    reason: 'boundary-confirmed',
   });
   assert.deepEqual(readPlanModeInstructionsFromSession({ snapshotEvents: () => { throw new Error('boom'); } }), {
     texts: [],
     found: false,
     kind: undefined,
+    pagesLoaded: 0,
+    complete: false,
+    reason: 'read-failed',
   });
-  assert.deepEqual(readPlanModeInstructionsFromSession(undefined), { texts: [], found: false, kind: undefined });
+  assert.deepEqual(readPlanModeInstructionsFromSession(undefined), {
+    texts: [],
+    found: false,
+    kind: undefined,
+    pagesLoaded: 0,
+    complete: false,
+    reason: 'source-unavailable',
+  });
+});
+
+test('the Host completeness reasons match the Web contract', () => {
+  // No marker and the snapshot reaches the session start: every real user text
+  // belongs to the episode; injected contexts are excluded.
+  const sessionStart = [
+    { type: 'user/message', seq: 1, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'first request' }] } },
+    { type: 'user/message', seq: 2, data: { source: { kind: 'runtime-context' }, content: [{ type: 'text', text: 'injected' }] } },
+    { type: 'user/message', seq: 3, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'second request' }] } },
+  ];
+  assert.deepEqual(readPlanModeInstructionsFromSession({ snapshotEvents: () => sessionStart }), {
+    texts: ['first request', 'second request'],
+    found: true,
+    kind: 'session-start',
+    pagesLoaded: 0,
+    complete: true,
+    reason: 'session-start',
+  });
+
+  // A truncated/repaired log cannot prove the episode start.
+  const repaired = [
+    { type: 'user/message', seq: 9, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'visible' }] } },
+  ];
+  assert.deepEqual(readPlanModeInstructionsFromSession({ snapshotEvents: () => repaired }), {
+    texts: ['visible'],
+    found: true,
+    kind: undefined,
+    pagesLoaded: 0,
+    complete: false,
+    reason: 'ambiguous',
+  });
+
+  // A complete empty result is legitimate.
+  assert.deepEqual(readPlanModeInstructionsFromSession({ snapshotEvents: () => [] }), {
+    texts: [],
+    found: false,
+    kind: 'session-start',
+    pagesLoaded: 0,
+    complete: true,
+    reason: 'session-start',
+  });
+});
+
+test('the Host fold and collector keep verbatim texts and never append command args', () => {
+  const events = [
+    { type: 'command/run', seq: 1, data: { name: 'plan', args: '  raw command text  ' } },
+    { type: 'user/message', seq: 2, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '  spaced text  ' }] } },
+    { type: 'plan/mode', seq: 3, data: { active: true } },
+  ];
+  const start = findPlanModeStart(events);
+  assert.equal(start.kind, 'plan-mode');
+  assert.deepEqual(collectPlanModeInstructions(events, start), ['  spaced text  ']);
+
+  const commandOnly = [{ type: 'command/run', seq: 1, data: { name: 'plan', args: 'only args' } }];
+  assert.deepEqual(collectPlanModeInstructions(commandOnly, findPlanModeStart(commandOnly)), []);
+});
+
+test('the Web and Host readers agree on folding, completeness, and verbatim texts', async () => {
+  const fixtures = [
+    {
+      name: 'committed transition with an initiating text',
+      events: [
+        { type: 'command/run', seq: 1, data: { commandId: 'c1', name: 'plan', args: '  raw  ' } },
+        { type: 'user/message', seq: 2, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '  verbatim request  ' }] } },
+        { type: 'plan/mode', seq: 3, data: { active: true } },
+        { type: 'user/message', seq: 4, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'second request' }] } },
+      ],
+    },
+    {
+      name: 'no marker reaching the session start',
+      events: [
+        { type: 'user/message', seq: 1, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'first request' }] } },
+        { type: 'user/message', seq: 2, data: { source: { kind: 'runtime-context' }, content: [{ type: 'text', text: 'injected' }] } },
+      ],
+    },
+    {
+      name: 'truncated log',
+      events: [
+        { type: 'user/message', seq: 7, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'visible only' }] } },
+      ],
+    },
+  ];
+  for (const [index, fixture] of fixtures.entries()) {
+    const entries = fixture.events.map((event) => ({ event }));
+    const webResult = await web.readPlanModeInstructions(
+      {
+        sessions: {
+          binding: () => ({
+            eventSource: { getSnapshot: () => ({ entries, hasMore: false }) },
+            session: {},
+          }),
+        },
+      },
+      'session-1',
+      { reviewKey: 'parity-' + index },
+    );
+    const hostResult = readPlanModeInstructionsFromSession({ snapshotEvents: () => fixture.events });
+    assert.deepEqual(webResult.texts, hostResult.texts, fixture.name);
+    assert.equal(webResult.found, hostResult.found, fixture.name);
+    assert.equal(webResult.kind, hostResult.kind, fixture.name);
+    assert.equal(webResult.complete, hostResult.complete, fixture.name);
+    assert.equal(webResult.reason, hostResult.reason, fixture.name);
+    assert.equal(webResult.pagesLoaded, 0, fixture.name);
+    assert.equal(hostResult.pagesLoaded, 0, fixture.name);
+  }
 });
 
 test('Host runtime facts use the Host platform and the same timestamp format', () => {

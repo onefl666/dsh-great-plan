@@ -115,7 +115,7 @@ test('extractSession pulls plan calls, questions, usage, and headers', () => {
   assert.equal(findToolCalls(facts, 'ask_user_question')[0].args.questions[0].id, 'q1');
   assert.equal(facts.toolResults[0].isError, true);
   assert.equal(facts.toolResults[0].errorCode, 'ASK_CANCELLED');
-  assert.deepEqual(usageTotals(facts), { inputTokens: 10, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 0 });
+  assert.deepEqual(usageTotals(facts), { inputTokens: 10, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: null, reasoningTokens: null, totalTokens: null });
   assert.equal(systemPromptText(facts), 'system');
   assert.deepEqual(advertisedToolNames(facts), ['read', 'grep', 'spawn_teammate']);
   assert.equal(facts.commands[0].commandId, 'cmd1');
@@ -137,4 +137,10 @@ test('parseToolArguments and messageText tolerate shapes', () => {
   assert.equal(messageText({ content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] }), 'ab');
   assert.equal(messageText('plain'), 'plain');
   assert.equal(messageText(null), '');
+});
+test('decodeSessionLog retains events sharing the header frame', () => {
+  const header = { type: 'session', version: 4, id: 's1' };
+  const event = { type: 'assistant/message', seq: 0, data: { usage: { inputTokens: 4, outputTokens: 2 } } };
+  const decoded = decodeSessionLog(frame([JSON.stringify(header), JSON.stringify(event), ''].join(String.fromCharCode(10))));
+  assert.deepEqual(decoded.events, [event]);
 });

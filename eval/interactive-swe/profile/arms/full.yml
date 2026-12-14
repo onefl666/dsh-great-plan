@@ -1,7 +1,8 @@
-# Full arm: restate all four volatile Config fields.
+# Full arm: restate all five volatile Config fields.
 # A Cordis patch replaces the whole config, so every field must be present.
 - id: great-plan
   config:
+    enableTuiIntegration: false
     injectBrainstormingPrompt: true
     injectUnlimitedBudgetPrompt: true
     includeOriginalUserInstructions: true

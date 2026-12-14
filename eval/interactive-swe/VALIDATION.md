@@ -1,4 +1,55 @@
-# Validation record: interactive-swe harness preparation
+# Validation record for the interactive-swe harness
+
+## Current compatibility work, 2026-12-13
+
+The installed DSH CLI manifest reports **0.3.0-rc.1**. Its bundled
+`dsh-agent-team` README accepts only `maxTasks` and `defaultEnabled`, and its
+`dsh-tool-agent-team` README declares no configuration. The installed base
+bundle already mounts both rows plus standard subagent creation/control rows.
+The evaluation overlay now patches those existing ids, enables standard
+`subagent` and `subagent_fork` plus controls, and enables the shared board for
+new scratch roots with `defaultEnabled: true`. No removed Team keys remain.
+
+The plugin schema expectation now contains five volatile fields.
+`enableTuiIntegration` defaults to false and the four existing prompt/fresh
+switches default to true. Both enabled arm overlays restate all five fields.
+
+The additive measurement contract preserves full-tree raw evidence separately
+from root events, native nullable usage/timing, simulator raw usage, explicit
+pricing, workload fingerprints, and guarded comparison metadata. Append-only
+task attempts retain failures and cumulative cost in separate accounting. Old
+outer schema versions and descriptive reports remain readable. Missing legacy
+provenance blocks paired efficiency deltas. These are offline-tested accounting
+features and do not establish measured efficiency or quality gains.
+Full provider request sizes remain unavailable because durable traces omit the
+complete payload. Observed user/root-system character samples are marked as
+UTF-16 code units, with no token estimate. Actual delegated-role compliance,
+request payload size, and live model behavior remain unverified.
+
+| Check | Result | Scope |
+|---|---|---|
+| Failing-first profile/preflight regression run | 47 passed, 7 failed before production fixes | Captured old Team insertion/config and four-field schema assumptions |
+| Profile and preflight offline suites after migration | 55/55 passed | Native tools, Team defaults, removed keys, five Config fields, scratch safety, fake composition |
+| Default CLI preflight with Node v24.22.3 | `ok:true`, no blockers | Existing scratch homes inspected, dirty-source and missing-model warnings, schema/composition explicitly skipped |
+| Synthetic CLI selftest | 9/9 tasks passed across three arms, validation `ok:true` | Fake SDK transport and synthetic tasks, no model requests |
+| Evaluation gate integration snapshot | Passed, syntax clean | Offline suite only, before final measurement integration |
+| Evaluation gate during measurement test-first wiring | Failed at `measurement.test.mjs` runner-persistence test with missing `schemaVersion` | Expected intermediate integration failure, final gate must be rerun after runner wiring |
+| Evaluation gate during simulator usage migration | Failed at `simulator.test.mjs` legacy usage expectation | Runner persistence wiring was present, native nullable simulator expectation still integrating |
+| Plugin gate integration snapshot | 360/360 passed, syntax clean | Offline plugin suite only, with concurrent implementation still in progress |
+| Installed runtime documentation | Read through ASAR-aware file tools | CLI version, Team READMEs, base bundle rows, Team-subagent and Session-mode upgrade guides |
+| Migrated scratch composition | Not executed in this work | CLI dump behavior remains unverified against an actual scratch profile |
+| Live model, simulator, or network | None executed | No credentials copied, dependencies installed, or real profiles written |
+
+The previous smoke below used a legacy runtime and unequal delegation depth.
+Its root-only accounting cannot establish whole-tree savings. It is historical
+evidence only and cannot serve as the current same-depth baseline. No current
+efficiency or quality gain is claimed. The current protocol requires baseline
+and candidate to each use at least two parallel explorers and one separate
+independent planner, with equal model/effort/runtime and compatible provenance.
+A three-task paired pilot comes first. A later twenty-pair run requires
+separate explicit budget authorization. No paid run has been started.
+
+## Historical preparation record, 2026-11-11
 
 This file records exactly what was executed during preparation, on which
 machine, and what remains unverified. It is intentionally conservative: a green
@@ -32,8 +83,8 @@ Environment sampled at preparation time (2026-11-11, Asia/Shanghai):
 | 8 | `cli preflight --compose` (scratch home) | `ok:true`; `great-plan` row `status: schema`; four fields (`injectBrainstormingPrompt`, `injectUnlimitedBudgetPrompt`, `includeOriginalUserInstructions`, `includeMinimalRuntimeContext`) default `true` and volatile; all three arm overlays compose (`native`/`evidence`/`full`); peer `@deepseek-ai/schemastery` present | The scratch SDK profile resolves the linked plugin, its peer, the Config schema, the team rows, and the arm overlays **without a model call** |
 | 9 | `npm pack --dry-run --json` | 21 entries; no `eval/` or `tools/` entry | The harness stays repository-only; publish inventory unchanged |
 | 10 | `cli run` one-task live smoke (`psf__requests-1142`, full/hidden/plan) | `ok`; plan review cancelled; all four full-arm markers present; 3 `spawn_teammate` calls (2 parallel explorers + 1 planner); tokens: 97,534 in / 90,825 out / 1,975,296 cache-read; 125 tool calls, 4 turns | The SDK handshake, model route (`deepseek-official/deepseek-flash`, effort `max`), Team tools, plan review, session logging, and artifacts work end to end |
-| 11 | 20-task three-arm smoke (`native`/`evidence`/`full`, hidden, plan) | native 20/20 ok, evidence 20/20 ok, full 19/20 ok + 1 `plan_missing`; report in `eval/interactive-swe/reports/smoke-20/` | First quantitative comparison: handoff and delegation rise; full costs ~3× tokens and resolves fewer citation refs strictly |
-| 12 | 100-task main run | **not run** | The 20-task smoke is the current evidence; the main run is the next decision |
+| 11 | 20-task three-arm smoke (`native`/`evidence`/`full`, hidden, plan) | native 20/20 ok, evidence 20/20 ok, full 19/20 ok + 1 `plan_missing`; report in `eval/interactive-swe/reports/smoke-20/` | Historical descriptive comparison with unequal depth and legacy accounting |
+| 12 | 100-task main run | **not run** | Superseded by the staged equal-depth pilot and separately authorized paired study |
 
 Two live-compose defects were found and fixed during preparation, then re-verified:
 
@@ -108,7 +159,7 @@ Manipulation check: marker integrity was 20/20 in every arm (native none;
 evidence budget+handoff; full all four), so the arms differ by prompt section as
 intended.
 
-Observed effects (n=20, underpowered):
+Historical descriptive differences (n=20, unequal-depth arms, legacy accounting) follow. They do not establish current candidate gains.
 - Handoff presence +30pp for evidence (McNemar p=0.109) and +25pp for full
   (p=0.125); handoff score 0.333 → 0.767 in both treatment arms.
 - Full delegated on 20/20 tasks (3.5 spawns/task) versus 3/20 in native and
@@ -164,10 +215,10 @@ statistically significant; the continuous handoff score CIs exclude zero.
 
 - The simulated user is a model call at live time; its prompt/model must stay
   fixed across arms, and its quality affects the hidden arm.
-- The eval profile's tool roster differs from a Desktop session (web tools,
-  legacy subagents, workflow, and plugin management are disabled; Team tools are
-  on). All arms share it, but results are not directly comparable to the paper's
-  OpenHands setup.
+- The historical profile disabled ordinary subagent tools and used legacy Team
+  tools. The migrated profile enables standard subagents and the shared board,
+  while web, workflow, and plugin management stay disabled. Runtime and tool
+  roster must match within a new paired study.
 - Plan-only runs cannot execute the repository's tests; plans are grounded in
   file inspection, not test outcomes.
 - Model sampling is not controllable through this harness; pairing and recorded

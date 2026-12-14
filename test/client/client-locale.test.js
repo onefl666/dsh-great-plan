@@ -100,6 +100,17 @@ const RELEASE_KEYS = [
 /** Locale keys the 0.4.0 release adds or changes. */
 const RELEASE_KEYS_0_4_0 = [
   'preview.block.approved',
+  'preview.instructionsIncomplete',
+  'preview.instructionsIncompleteBatchLimit',
+  'preview.instructionsIncompleteReadFailed',
+  'preview.instructionsIncompleteStalled',
+  'preview.instructionsIncompleteUnavailable',
+  'preview.instructionsIncompleteAmbiguous',
+  'preview.instructionsIncompleteCancelled',
+  'preview.instructionsIncompleteHint',
+  'preview.continueInstructions',
+  'preview.retryInstructions',
+  'error.instructionsIncomplete',
 ];
 
 /** Placeholder names used by one translated string. */

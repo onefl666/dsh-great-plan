@@ -19,6 +19,7 @@ import { extractPathRefs, resolvePathRefs } from './paths.mjs';
 import { clarificationStats } from './clarify.mjs';
 import { delegationStats } from './delegation.mjs';
 import { qualityStats } from './quality.mjs';
+import { USAGE_FIELDS } from '../session/measurement.mjs';
 
 /** Re-export the recognized arm names for report consumers. */
 export { ARMS };
@@ -74,16 +75,11 @@ function readResolved(meta) {
   return null;
 }
 
-/** Usage object with all four counters present. */
+/** Native counters retain unknown values across historical and current artifacts. */
 function normalizeUsage(usage) {
   const source = usage !== null && typeof usage === 'object' ? usage : {};
-  const read = (key) => (typeof source[key] === 'number' && Number.isFinite(source[key]) ? source[key] : 0);
-  return {
-    inputTokens: read('inputTokens'),
-    outputTokens: read('outputTokens'),
-    cacheReadTokens: read('cacheReadTokens'),
-    cacheWriteTokens: read('cacheWriteTokens'),
-  };
+  const read = (key) => (Number.isSafeInteger(source[key]) && source[key] >= 0 ? source[key] : null);
+  return Object.fromEntries(USAGE_FIELDS.map(key => [key, read(key)]));
 }
 
 /** The metrics object reported for a task directory that could not be read. */
@@ -313,6 +309,10 @@ function metricsFromArtifacts(taskDir, artifacts) {
     runMode,
     issueMode,
     status,
+    taskFingerprint: meta?.taskFingerprint ?? null,
+    measurement: meta?.measurement?.schemaVersion === 1 ? meta.measurement : null,
+    accounting: meta?.accounting ?? null,
+    toolRoster: meta?.toolRoster ?? null,
     plan: {
       present: plan.text !== '',
       source: plan.source,

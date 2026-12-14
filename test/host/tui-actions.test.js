@@ -322,6 +322,125 @@ test('fresh execution stops the old turn, creates a session, applies preset/mode
   assert.equal(entry.state, 'settled');
 });
 
+test('the TUI fresh preview carries the instruction completeness result', async () => {
+  const { controller, oldAgent, channel } = createHarness();
+  controller.handleRequest(planRequest(oldAgent), async () => nextAnswer());
+  const entry = controller.getEntryForAgent('a');
+  const preview = controller.buildFreshPreview(entry, { channel });
+  assert.equal(preview.instructionsComplete, true);
+  assert.equal(preview.instructionsReason, 'boundary-confirmed');
+  assert.equal(preview.instructionRead.complete, true);
+  assert.deepEqual(preview.instructionRead.texts, ['original request']);
+
+  const ambiguous = createHarness({
+    agentOptions: {
+      events: [
+        { type: 'user/message', seq: 9, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'visible only' }] } },
+      ],
+    },
+  });
+  ambiguous.controller.handleRequest(planRequest(ambiguous.oldAgent), async () => nextAnswer());
+  const ambiguousEntry = ambiguous.controller.getEntryForAgent('a');
+  const ambiguousPreview = ambiguous.controller.buildFreshPreview(ambiguousEntry, { channel: ambiguous.channel });
+  assert.equal(ambiguousPreview.instructionsComplete, false);
+  assert.equal(ambiguousPreview.instructionsReason, 'ambiguous');
+  assert.deepEqual(ambiguousPreview.instructions, ['visible only']);
+});
+
+test('fresh execution refuses an incomplete instruction read before stopping the old turn', async () => {
+  const abort = new AbortController();
+  const { controller, oldAgent, channel } = createHarness({
+    agentOptions: {
+      onCancel: () => abort.abort(),
+      events: [
+        { type: 'user/message', seq: 9, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'visible only' }] } },
+      ],
+    },
+  });
+  const promise = controller.handleRequest(planRequest(oldAgent, abort.signal), async () => nextAnswer());
+  const entry = controller.getEntryForAgent('a');
+  const preview = controller.buildFreshPreview(entry, { channel });
+  assert.equal(preview.instructionsComplete, false);
+  const result = await controller.executeFresh(entry, { channel, preview });
+  assert.equal(result.ok, false);
+  assert.match(result.message, /not been read completely/u);
+  assert.equal(oldAgent.calls.some((call) => call[0] === 'cancel'), false);
+  assert.equal(channel.calls.some((call) => call[0] === 'newSession'), false);
+  await controller.dismiss(entry);
+  await assert.rejects(promise, (error) => error.code === 'ASK_CANCELLED');
+});
+
+test('fresh execution with instructions off proceeds without the incomplete read', async () => {
+  const abort = new AbortController();
+  const { controller, oldAgent, channel } = createHarness({
+    agentOptions: {
+      onCancel: () => abort.abort(),
+      events: [
+        { type: 'user/message', seq: 9, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'visible only' }] } },
+      ],
+    },
+    switches: { unlimitedBudget: false, includeOriginalInstructions: false, includeMinimalContext: false },
+  });
+  const promise = controller.handleRequest(planRequest(oldAgent, abort.signal), async () => nextAnswer());
+  const entry = controller.getEntryForAgent('a');
+  const preview = controller.buildFreshPreview(entry, { channel });
+  assert.equal(preview.instructionsComplete, true);
+  const result = await controller.executeFresh(entry, { channel, preview });
+  assert.equal(result.ok, true);
+  assert.equal(channel.calls.at(-1)[1].includes('<plan-mode-user-instructions>'), false);
+  await assert.rejects(promise, /aborted/u);
+});
+
+test('fresh execution re-reads at send time and sends the read texts, not the previewed copies', async () => {
+  const abort = new AbortController();
+  const events = [
+    { type: 'plan/mode', data: { active: true } },
+    { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'previewed instruction' }] } },
+  ];
+  const { controller, oldAgent, channel } = createHarness({
+    agentOptions: { onCancel: () => abort.abort(), events },
+  });
+  const promise = controller.handleRequest(planRequest(oldAgent, abort.signal), async () => nextAnswer());
+  const entry = controller.getEntryForAgent('a');
+  const preview = controller.buildFreshPreview(entry, { channel });
+  assert.match(preview.text, /previewed instruction/u);
+
+  // The live snapshot gains a user text after the preview was built.
+  events.push({ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'added after preview' }] } });
+  const result = await controller.executeFresh(entry, { channel, preview });
+  assert.equal(result.ok, true);
+  const sent = channel.calls.at(-1)[1];
+  assert.match(sent, /previewed instruction/u);
+  assert.match(sent, /added after preview/u, 'the send-time read texts are used');
+  await assert.rejects(promise, /aborted/u);
+});
+
+test('fresh execution refuses when the send-time snapshot is no longer complete', async () => {
+  const abort = new AbortController();
+  const events = [
+    { type: 'plan/mode', data: { active: true } },
+    { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'previewed instruction' }] } },
+  ];
+  const { controller, oldAgent, channel } = createHarness({
+    agentOptions: { onCancel: () => abort.abort(), events },
+  });
+  const promise = controller.handleRequest(planRequest(oldAgent, abort.signal), async () => nextAnswer());
+  const entry = controller.getEntryForAgent('a');
+  const preview = controller.buildFreshPreview(entry, { channel });
+  assert.equal(preview.instructionsComplete, true);
+
+  // The live snapshot becomes a repaired/truncated log after the preview.
+  events.length = 0;
+  events.push({ type: 'user/message', seq: 9, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'visible only' }] } });
+  const result = await controller.executeFresh(entry, { channel, preview });
+  assert.equal(result.ok, false);
+  assert.match(result.message, /not been read completely/u);
+  assert.equal(oldAgent.calls.some((call) => call[0] === 'cancel'), false);
+  assert.equal(channel.calls.some((call) => call[0] === 'newSession'), false);
+  await controller.dismiss(entry);
+  await assert.rejects(promise, (error) => error.code === 'ASK_CANCELLED');
+});
+
 test('fresh execution refuses a new session that did not switch and never submits', async () => {
   const abort = new AbortController();
   const { controller, oldAgent, channel } = createHarness({

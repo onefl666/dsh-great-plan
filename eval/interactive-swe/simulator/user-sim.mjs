@@ -14,6 +14,7 @@
 
 import { callOpenAiCompatible } from './http-sim.mjs';
 import { buildSimulatorMessages, parseSimulatorAnswer } from './prompt.mjs';
+import { sumUsage } from '../session/measurement.mjs';
 
 export const DEFAULT_ANSWER_CAP = 3;
 
@@ -172,19 +173,16 @@ export function createSimulator({
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
       });
     } catch (error) {
-      throw new Error(`simulator request failed: ${error instanceof Error ? error.message : String(error)}`);
+      throw Object.assign(new Error(`simulator request failed: ${error instanceof Error ? error.message : String(error)}`), { usage: error.usage ?? null, rawUsage: error.rawUsage ?? null, status: error.status ?? null, body: error.body ?? null });
     }
-    totals = {
-      inputTokens: totals.inputTokens + response.usage.inputTokens,
-      outputTokens: totals.outputTokens + response.usage.outputTokens,
-    };
+    totals = sumUsage(answered === 1 ? [response.usage] : [totals, response.usage]);
     let answers;
     try {
       answers = parseSimulatorAnswer(response.text, questionIds);
     } catch (error) {
-      throw new Error(`simulator reply was rejected: ${error instanceof Error ? error.message : String(error)}`);
+      throw Object.assign(new Error(`simulator reply was rejected: ${error instanceof Error ? error.message : String(error)}`), { usage: response.usage, rawUsage: response.rawUsage });
     }
-    return { answers, usage: response.usage, capHit: false };
+    return { answers, usage: response.usage, rawUsage: response.rawUsage, capHit: false };
   }
 
   return {

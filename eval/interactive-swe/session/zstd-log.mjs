@@ -100,8 +100,8 @@ export function decodeSessionLog(buffer) {
   }
 
   const events = [];
-  for (let chunkIndex = 1; chunkIndex < chunks.length; chunkIndex += 1) {
-    const lines = chunks[chunkIndex].toString('utf8').split('\n');
+  for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex += 1) {
+    const lines = chunkIndex === 0 ? headerLines.slice(1) : chunks[chunkIndex].toString('utf8').split('\n');
     for (const line of lines) {
       const trimmed = line.trim();
       if (trimmed === '') continue;

@@ -1022,7 +1022,7 @@ async function enterClear(flow) {
   return flow.render();
 }
 
-test('clear: instructions are read once, previewed, then reused for the sent first message', async () => {
+test('clear: instructions are read once, previewed, then reused through the cache for the sent first message', async () => {
   const flow = scenario({ transportOptions: { window: planWindow(['Do X', 'Do Y']) } });
   const node = await enterClear(flow);
 
@@ -1040,7 +1040,8 @@ test('clear: instructions are read once, previewed, then reused for the sent fir
   const text = flow.transport.prompts[0].content[0].text;
   assert.ok(text.includes('Do X'));
   assert.ok(text.includes('Do Y'));
-  assert.equal(flow.transport.snapshots.count, 1, 'execution reuses the previewed texts without a second read');
+  assert.equal(flow.transport.snapshots.count, 2, 'execution re-reads for a cache hit: one snapshot, no folding');
+  assert.equal(flow.transport.loadOlderCalls, 0, 'the cache hit loads no older page');
   assert.equal(flow.closed.length, 1);
 });
 
@@ -1564,4 +1565,3 @@ test('effects: unmount aborts an in-flight instruction read without late state u
   // The assertions are "no throw, no unhandled rejection, no approval".
   assert.equal(flow.pending.answers.length, 0);
 });
-

@@ -91,16 +91,12 @@ test('buildReport summarizes per-arm metrics, calibration, and paired deltas', (
   assert.equal(report.resolveRate.status, 'gated');
 
   const evidencePair = report.paired.find((pair) => pair.arm === 'evidence');
-  assert.equal(evidencePair.status, 'computed');
-  assert.equal(evidencePair.pairedCount, 2);
+  assert.equal(evidencePair.status, 'blocked');
+  assert.equal(evidencePair.pairedCount, 0);
   assert.deepEqual(evidencePair.missingFromBaseline, ['e3']);
-  const submitted = evidencePair.binary.planSubmitted;
-  assert.equal(submitted.b, 2);
-  assert.equal(submitted.c, 0);
-  assert.equal(submitted.p, 0.5);
-  assert.equal(submitted.baselineRate, 0);
-  assert.equal(submitted.armRate, 1);
-  assert.equal(evidencePair.continuous.planChars.n, 2);
+  assert.equal(evidencePair.performance.status, 'blocked');
+  assert.equal(evidencePair.performance.rejected.length, 2);
+  assert.deepEqual(evidencePair.binary, {});
 
   const markdown = renderMarkdown(report);
   assert.equal(markdown, renderMarkdown(report));

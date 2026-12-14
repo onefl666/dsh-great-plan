@@ -16,14 +16,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { ensureDir, atomicWriteFile, readJsonIfExists } from '../util/fsutil.mjs';
-import { appendJsonl } from '../util/jsonl.mjs';
+import { appendJsonl, readJsonl } from '../util/jsonl.mjs';
 import { sha256Hex } from '../util/hash.mjs';
 import { nowIso } from '../util/time.mjs';
 import { assertSafeId, newSessionId } from '../util/ids.mjs';
 import { runCommand } from '../util/proc.mjs';
 import { extractSession, advertisedToolNames } from '../session/events.mjs';
-import { findSessionLog } from '../session/locate.mjs';
-import { readSessionLog } from '../session/zstd-log.mjs';
+import { collectSessionTree, readHomeSessionLogs } from '../session/tree.mjs';
+import { sumUsage, unknownUsage, priceUsage, USAGE_FIELDS } from '../session/measurement.mjs';
 import { buildPlanInput } from './prompts.mjs';
 import { runSdkSession, isPlanReviewQuestion, planReviewApproveLabel } from './sdk-driver.mjs';
 import * as defaultWorktree from './worktree.mjs';
@@ -39,6 +39,34 @@ export const DEFAULT_ANSWERS_CAP = 3;
 export const DEFAULT_TASK_TIMEOUT_MS = 30 * 60 * 1000;
 /** Default quiet period after terminal activity. */
 export const DEFAULT_IDLE_SETTLE_MS = 8000;
+/**
+ * Quiet window used once a `subagent` activation was observed. The parent goes
+ * idle by design until its child reports, so a task that delegates needs a
+ * longer wait than the plain settle window before it can be called finished.
+ */
+export const DEFAULT_CHILD_WAIT_MS = 10 * 60 * 1000;
+
+/**
+ * Read the installed DSH version from its CLI.
+ *
+ * The SDK server does not report its own version, so the manifest records it
+ * from `--version`. A missing or unparsable answer stays null instead of a
+ * guess.
+ *
+ * @param {Function} exec injectable `runCommand`
+ * @param {string} cliPath app CLI path
+ * @returns {Promise<string|null>} a semver-ish version or null
+ */
+export async function detectAppVersion(exec, cliPath) {
+  try {
+    const result = await exec({ command: cliPath, args: ['--version'], timeoutMs: 30000 });
+    const stdout = typeof result?.stdout === 'string' ? result.stdout : '';
+    const first = stdout.split('\n').map((line) => line.trim()).find((line) => line !== '') ?? '';
+    return /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/.test(first) ? first : null;
+  } catch {
+    return null;
+  }
+}
 /** The task status taxonomy from CONTRACTS.md. */
 export const STATUSES = [
   'ok',
@@ -52,7 +80,7 @@ export const STATUSES = [
   'internal',
 ];
 
-const ZERO_USAGE = () => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
+const ZERO_USAGE = () => sumUsage([]);
 
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
@@ -103,6 +131,8 @@ function normalizePolicy(policy, runMode) {
       Number.isFinite(policy?.taskTimeoutMs) && policy.taskTimeoutMs > 0 ? policy.taskTimeoutMs : DEFAULT_TASK_TIMEOUT_MS,
     idleSettleMs:
       Number.isFinite(policy?.idleSettleMs) && policy.idleSettleMs >= 0 ? policy.idleSettleMs : DEFAULT_IDLE_SETTLE_MS,
+    childWaitMs:
+      Number.isFinite(policy?.childWaitMs) && policy.childWaitMs >= 0 ? policy.childWaitMs : DEFAULT_CHILD_WAIT_MS,
     approvals: policy?.approvals === true,
   };
 }
@@ -386,21 +416,27 @@ function createQuestionPolicy({ task, runMode, policy, simulator, taskDir, workt
       return { cancelled: true, capHit: true, decision: 'cancel' };
     }
     let result;
+    const attempt = { index: state.simulatorCalls, startedAt: nowIso(), status: 'pending', rawUsage: null, usage: null };
+    state.simulatorCalls += 1;
+    state.simulatorAttempts.push(attempt);
     try {
       result = await simulator.answer({ task, questions, history: state.history });
+      attempt.rawUsage = result?.rawUsage ?? result?.usage ?? null;
+      attempt.usage = result?.usage ?? null;
+      attempt.status = 'reported';
     } catch (error) {
+      attempt.rawUsage = error.rawUsage ?? null;
+      attempt.usage = error.usage ?? null;
+      attempt.status = 'failed';
       state.errors.push({ kind: 'simulator', message: messageOf(error) });
       throw new Error(`simulator failed: ${messageOf(error)}`);
+    } finally {
+      attempt.finishedAt = nowIso();
     }
     if (result !== null && typeof result === 'object' && result.cancelled === true) {
       return { cancelled: true, decision: 'cancel' };
     }
     const answers = normalizeSimulatorAnswers(result?.answers, questions);
-    if (result?.usage !== null && typeof result?.usage === 'object') {
-      state.simulatorUsage.inputTokens += Number.isFinite(result.usage.inputTokens) ? result.usage.inputTokens : 0;
-      state.simulatorUsage.outputTokens += Number.isFinite(result.usage.outputTokens) ? result.usage.outputTokens : 0;
-    }
-    state.simulatorCalls += 1;
     state.history.push({ questions, answers });
     return { answers, capHit: result?.capHit === true };
   }
@@ -441,7 +477,7 @@ function emptyMeta({ task, arm, issueMode, runMode, sessionId, startedAt }) {
     durationMs: 0,
     turns: 0,
     toolCalls: 0,
-    usage: ZERO_USAGE(),
+    usage: unknownUsage(),
     reviewAction: 'none',
     askCount: 0,
     capHits: 0,
@@ -451,16 +487,30 @@ function emptyMeta({ task, arm, issueMode, runMode, sessionId, startedAt }) {
 }
 
 function writeMeta(taskDir, meta) {
+  const historyFile = path.join(taskDir, 'attempts.jsonl');
+  let history;
+  let historyIncomplete = false;
+  try { history = readJsonl(historyFile); } catch { history = []; historyIncomplete = true; }
+  if (history.length === 0 && fs.existsSync(path.join(taskDir, 'meta.json'))) {
+    const previous = readJsonIfExists(path.join(taskDir, 'meta.json'), null);
+    if (previous !== null) {
+      const legacy = { schemaVersion: 1, status: previous.status, measurement: previous.measurement ?? null, legacy: true };
+      appendJsonl(historyFile, legacy);
+      history.push(legacy);
+    } else historyIncomplete = true;
+  }
+  const attempt = { schemaVersion: 1, attemptNumber: history.length + 1, status: meta.status, sessionId: meta.sessionId, startedAt: meta.startedAt, finishedAt: meta.finishedAt, measurement: meta.measurement ?? null };
+  appendJsonl(historyFile, attempt);
+  history.push(attempt);
+  const costs = history.map(row => row.measurement?.costs?.total);
+  const currencies = new Set(history.map(row => row.measurement?.costs?.currency));
+  const costKnown = !historyIncomplete && costs.every(value => typeof value === 'number' && Number.isFinite(value)) && currencies.size <= 1;
+  meta.accounting = { schemaVersion: 1, attemptCount: history.length, failedAttempts: history.filter(row => row.status !== 'ok').length, status: historyIncomplete ? 'incomplete' : 'recorded', totalCost: costKnown ? costs.reduce((sum, value) => sum + value, 0) : null, usage: sumUsage(history.map(row => row.measurement?.usage)), wallTimeMs: history.every(row => typeof row.measurement?.wallTimeMs === 'number') ? history.reduce((sum, row) => sum + row.measurement.wallTimeMs, 0) : null, historyFile: 'attempts.jsonl' };
   atomicWriteFile(path.join(taskDir, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`);
 }
 
 function normalizeUsage(usage) {
-  return {
-    inputTokens: Number.isFinite(usage?.inputTokens) ? usage.inputTokens : 0,
-    outputTokens: Number.isFinite(usage?.outputTokens) ? usage.outputTokens : 0,
-    cacheReadTokens: Number.isFinite(usage?.cacheReadTokens) ? usage.cacheReadTokens : 0,
-    cacheWriteTokens: Number.isFinite(usage?.cacheWriteTokens) ? usage.cacheWriteTokens : 0,
-  };
+  return Object.fromEntries(USAGE_FIELDS.map(key => [key, Number.isSafeInteger(usage?.[key]) && usage[key] >= 0 ? usage[key] : null]));
 }
 
 function classifyRun({ driverResult, simulatorState, planText, reviewSnapshot, facts }) {
@@ -583,12 +633,12 @@ async function executeTask({ options, task, runDir, taskDir, startedAt, arm, iss
     options.driver ??
     (dryRun ? createFakeDriver({ tasks: [task], answers: options.dryRunAnswers ?? {} }) : runSdkSession);
   const recorder = createRecorder(taskDir);
-  const state = { events: [] };
+  const state = { events: [], streamed: [] };
   const simulatorState = {
     askCount: 0,
     capHits: 0,
     simulatorCalls: 0,
-    simulatorUsage: { inputTokens: 0, outputTokens: 0 },
+    simulatorAttempts: [],
     history: [],
     errors: [],
     reviewAction: 'none',
@@ -659,7 +709,11 @@ async function executeTask({ options, task, runDir, taskDir, startedAt, arm, iss
       }
       if (frame.kind === 'notification' && frame.method === 'session.event') {
         const sessionEvent = frame.payload?.event;
-        if (sessionEvent !== null && typeof sessionEvent === 'object') state.events.push(sessionEvent);
+        if (sessionEvent !== null && typeof sessionEvent === 'object') {
+          const eventSessionId = frame.payload?.sessionId ?? sessionId;
+          state.streamed.push({ sessionId: eventSessionId, event: sessionEvent });
+          if (eventSessionId === sessionId) state.events.push(sessionEvent);
+        }
       }
     }
 
@@ -692,6 +746,7 @@ async function executeTask({ options, task, runDir, taskDir, startedAt, arm, iss
         questionPolicy,
         timeoutMs: policy.taskTimeoutMs,
         idleSettleMs: policy.idleSettleMs,
+        childWaitMs: policy.childWaitMs,
         spawnImpl: options.spawnImpl,
         onFrame,
         dryRun,
@@ -724,23 +779,16 @@ async function executeTask({ options, task, runDir, taskDir, startedAt, arm, iss
       recorder.question(row);
     }
 
-    // Durable events: streamed frames first, then the persisted session log.
-    if (state.events.length === 0 && !dryRun) {
-      try {
-        const logFile = findSessionLog(homeDir, sessionId);
-        if (logFile !== null) {
-          const decoded = readSessionLog(logFile);
-          state.events = Array.isArray(decoded.events) ? decoded.events : [];
-        }
-      } catch (error) {
-        warnings.push(`session log fallback failed: ${messageOf(error)}`);
-      }
-    }
+    // Always merge durable data with streamed records. Child Sessions need their own logs.
+    const persisted = options.sessionLogs ?? (dryRun ? { logs: [], issues: [] } : readHomeSessionLogs(homeDir));
+    const measurement = collectSessionTree({ rootSessionId: sessionId, streamed: state.streamed, ...persisted, streamComplete: dryRun });
+    state.events = measurement.sessions.find(session => session.sessionId === sessionId)?.events ?? [];
+    atomicWriteFile(path.join(taskDir, 'session-tree.json'), JSON.stringify(measurement, null, 2) + String.fromCharCode(10));
     for (const sessionEvent of state.events) recorder.event(sessionEvent);
 
     const facts = extractSession(state.events);
     const planText = simulatorState.reviewSnapshot?.detail ?? planFromSessionFacts(facts);
-    const usage = normalizeUsage(facts.usage);
+    const usage = normalizeUsage(measurement.usage);
     const statusInfo = classifyRun({
       driverResult,
       simulatorState,
@@ -748,13 +796,14 @@ async function executeTask({ options, task, runDir, taskDir, startedAt, arm, iss
       reviewSnapshot: simulatorState.reviewSnapshot,
       facts,
     });
-    const requiredTools = ['ask_user_question', 'exit_plan_mode', 'spawn_teammate'];
+    const requiredTools = ['ask_user_question', 'exit_plan_mode', 'subagent', 'subagent_fork'];
     const rosterTools = advertisedToolNames(facts);
     const toolRoster = {
-      checked: Array.isArray(rosterTools),
+      checked: Array.isArray(rosterTools) && !rosterTools.includes('run_code'),
       ok: null,
       missing: [],
       tools: Array.isArray(rosterTools) ? rosterTools : null,
+      status: rosterTools?.includes('run_code') ? 'ptc-registry-unverified' : Array.isArray(rosterTools) ? 'advertised' : 'unavailable',
     };
     if (toolRoster.checked) {
       toolRoster.missing = requiredTools.filter((name) => !rosterTools.includes(name));
@@ -803,6 +852,28 @@ async function executeTask({ options, task, runDir, taskDir, startedAt, arm, iss
     }
 
     const finishedAt = nowIso();
+    const simulatorMeasurement = {
+      kind: simulator?.kind ?? 'none',
+      calls: simulatorState.simulatorCalls,
+      attempts: simulatorState.simulatorAttempts,
+      usage: sumUsage(simulatorState.simulatorAttempts.map(attempt => attempt.usage)),
+      status: simulatorState.simulatorAttempts.some(attempt => attempt.usage === null) ? 'incomplete' : 'complete',
+    };
+    const attemptPrices = measurement.attempts.map(attempt => {
+      const route = attempt.route;
+      const key = typeof route?.provider === 'string' && typeof route?.model === 'string' ? `${route.provider}/${route.model}` : null;
+      const prices = key === null ? null : options.prices?.[key];
+      return { sessionId: attempt.sessionId, index: attempt.index, route: key, ...priceUsage(attempt.usage, prices == null ? null : { ...prices, currency: prices.currency ?? options.currency }) };
+    });
+    const currencies = new Set(attemptPrices.map(price => price.currency));
+    const agentKnown = measurement.status === 'complete' && attemptPrices.every(price => price.total !== null && typeof price.currency === 'string' && price.currency !== '') && currencies.size <= 1;
+    const agentCost = agentKnown ? attemptPrices.reduce((sum, price) => sum + price.total, 0) : null;
+    const currency = (currencies.size === 1 ? [...currencies][0] : null) ?? options.currency ?? null;
+    const simulatorPrice = priceUsage(simulatorMeasurement.usage, options.simulatorPrices == null ? null : { ...options.simulatorPrices, currency: options.simulatorPrices.currency ?? options.currency });
+    const simulatorFree = ['none', 'fixture'].includes(simulatorMeasurement.kind) || simulatorMeasurement.calls === 0;
+    const simulatorCost = simulatorFree ? 0 : simulatorPrice.currency !== null && simulatorPrice.currency === currency ? simulatorPrice.total : null;
+    const costs = { agent: agentCost, simulator: simulatorCost, total: agentCost === null || simulatorCost === null ? null : agentCost + simulatorCost, attempts: attemptPrices, currency };
+    const requestSizes = { status: 'unavailable', reason: 'provider-request-payload-not-recorded', submittedUserChars: buildPlanInput(selectIssueText(task, issueMode)).length, systemPrompts: facts.systemMessages.map(prompt => ({ seq: prompt.seq, chars: prompt.text.length })), unit: 'utf16-code-units', tokenEstimate: null };
     const meta = {
       schemaVersion: 1,
       instanceId: task.instance_id,
@@ -820,6 +891,8 @@ async function executeTask({ options, task, runDir, taskDir, startedAt, arm, iss
       turns: countTurns(facts),
       toolCalls: Array.isArray(facts.toolCalls) ? facts.toolCalls.length : 0,
       usage,
+      measurement: { ...measurement, sessions: measurement.sessions.map(({ events, ...session }) => session), simulator: simulatorMeasurement, costs, requestSizes, wallTimeMs: Math.max(0, Date.parse(finishedAt) - Date.parse(startedAt)) },
+      taskFingerprint: sha256Hex(JSON.stringify({ instanceId: task.instance_id, baseCommit: task.base_commit ?? null, issueText: selectIssueText(task, issueMode), issueMode, runMode })),
       reviewAction: simulatorState.reviewAction,
       askCount: simulatorState.askCount,
       capHits: simulatorState.capHits,
@@ -827,7 +900,7 @@ async function executeTask({ options, task, runDir, taskDir, startedAt, arm, iss
       simulator: {
         kind: typeof simulator?.kind === 'string' ? simulator.kind : 'none',
         ...(simulatorState.simulatorCalls > 0
-          ? { usage: { ...simulatorState.simulatorUsage, calls: simulatorState.simulatorCalls } }
+          ? { usage: { ...simulatorMeasurement.usage, calls: simulatorState.simulatorCalls } }
           : {}),
       },
       gitDiffSha256,
@@ -860,21 +933,18 @@ function taskDirFor(runDir, task) {
 
 function summarizeTasks(runDir, tasks) {
   const counts = { total: tasks.length, ok: 0, failed: 0, byStatus: {} };
-  const usage = ZERO_USAGE();
+  const usages = [];
   for (const task of tasks) {
     const meta = readJsonIfExists(path.join(taskDirFor(runDir, task), 'meta.json'));
     if (meta === null || typeof meta !== 'object') continue;
     const status = typeof meta.status === 'string' ? meta.status : 'internal';
     counts.byStatus[status] = (counts.byStatus[status] ?? 0) + 1;
     const taskUsage = normalizeUsage(meta.usage);
-    usage.inputTokens += taskUsage.inputTokens;
-    usage.outputTokens += taskUsage.outputTokens;
-    usage.cacheReadTokens += taskUsage.cacheReadTokens;
-    usage.cacheWriteTokens += taskUsage.cacheWriteTokens;
+    usages.push(taskUsage);
   }
   counts.ok = counts.byStatus.ok ?? 0;
   counts.failed = counts.total - counts.ok;
-  return { counts, usage };
+  return { counts, usage: sumUsage(usages) };
 }
 
 function deriveRunId({ arm, issueMode, runMode, seed, startedAt }) {
@@ -934,6 +1004,7 @@ export async function runBatch(options = {}) {
   const exec = deps.exec ?? runCommand;
   const spawnImpl = deps.spawnImpl;
   const dshCli = options.dshCli ?? deps.dshCli ?? process.env.DSH_CLI ?? DEFAULT_DSH_CLI;
+  const appVersion = deps.appVersion ?? options.appVersion ?? (dryRun ? null : await detectAppVersion(exec, dshCli));
   const seed = options.seed ?? null;
   const resume = options.resume === true;
   const previous = resume ? readJsonIfExists(path.join(runDir, 'manifest.json')) : null;
@@ -941,6 +1012,8 @@ export async function runBatch(options = {}) {
   const manifest = {
     schemaVersion: 1,
     runId: options.runId ?? previous?.runId ?? deriveRunId({ arm, issueMode, runMode, seed, startedAt }),
+    measurementVersion: 1,
+    comparison: { schemaVersion: 1, variant: options.comparison?.variant ?? options.variant ?? arm, compatibility: options.comparison?.compatibility ?? { model, runtime: appVersion === null ? null : { appVersion, node: process.version, platform: process.platform }, toolRoster: null, config: null, delegationPolicy: null }, source: options.comparison?.source ?? { pluginHead: deps.workspace?.pluginHead ?? options.workspace?.pluginHead ?? null, promptSha256: null } },
     arm,
     issueMode,
     runMode,
@@ -950,7 +1023,7 @@ export async function runBatch(options = {}) {
       node: process.version,
       dshCli,
       dshHome: resolveHomeDir(homes[0]) ?? null,
-      appVersion: deps.appVersion ?? null,
+      appVersion: appVersion ?? null,
       platform: process.platform,
       cpus: typeof os.cpus === 'function' ? os.cpus().length : 0,
     },
@@ -1010,6 +1083,9 @@ export async function runBatch(options = {}) {
           runDir,
           home,
           patches: options.patches,
+          prices: options.prices,
+          simulatorPrices: options.simulatorPrices,
+          currency: options.currency,
           model,
           simulator,
           driver,

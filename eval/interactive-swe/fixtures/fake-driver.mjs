@@ -50,7 +50,7 @@ export function fakeSystemPromptText(arm = 'native') {
   }
   if (arm === 'full') {
     parts.push(
-      `${FAKE_ARM_MARKERS.brainstorming} use spawn_teammate for parallel exploration and a separate planning teammate. ${FAKE_ARM_MARKERS.teamLead} Summarize the recommendation, relevant tradeoffs, and assumptions.`,
+      `${FAKE_ARM_MARKERS.brainstorming} use subagent for parallel exploration and a separate planning teammate. ${FAKE_ARM_MARKERS.teamLead} Summarize the recommendation, relevant tradeoffs, and assumptions.`,
     );
   }
   if (arm === 'evidence' || arm === 'full') {
@@ -169,17 +169,18 @@ export function createFakeDriver({ tasks = [], answers = {} } = {}) {
     }
 
     function event(type, data) {
-      seq += 1;
       emit('in', 'notification', { method: 'session.event', payload: { sessionId, event: { type, seq, data } } });
+      seq += 1;
     }
 
-    function toolResult(callId, name, text) {
+    function toolResult(callId, name, text, meta) {
       event('tool/result', {
         turn: 1,
         step: 1,
         callId,
         name,
         message: { content: [{ type: 'text', text }] },
+        ...(meta === undefined ? {} : { meta }),
       });
     }
 
@@ -245,7 +246,7 @@ export function createFakeDriver({ tasks = [], answers = {} } = {}) {
     event('request/header', {
       header: {
         config: { provider: input.model?.provider ?? null, model: input.model?.model ?? null },
-        tools: ['read', 'grep', 'ask_user_question', 'spawn_teammate', 'exit_plan_mode', 'edit']
+        tools: ['read', 'grep', 'ask_user_question', 'subagent', 'subagent_fork', 'exit_plan_mode', 'edit']
           .filter((name) => !(Array.isArray(input.omitTools) && input.omitTools.includes(name)))
           .map((name) => ({ name })),
       },
@@ -272,11 +273,21 @@ export function createFakeDriver({ tasks = [], answers = {} } = {}) {
       turn: 1,
       step: 2,
       callId: 'call-spawn',
-      name: 'spawn_teammate',
+      name: 'subagent',
       arguments: JSON.stringify({ name: 'explorer-one', task: 'inspect the cited file' }),
     });
     event('team/member', { name: 'explorer-one', role: 'explorer' });
-    toolResult('call-spawn', 'spawn_teammate', 'explorer-one finished its scope.');
+    const childId = `${sessionId}-explorer-one`;
+    event('subagent/catalog', { version: 3, mode: 'continuable', childId, childCreatedAt: Date.now(), name: 'explorer-one' });
+    toolResult('call-spawn', 'subagent', 'explorer-one finished its scope.', { kind: 'activation', name: 'explorer-one' });
+    const childStart = Date.now();
+    const childEvents = [
+      { type: 'request/header', data: { header: { config: input.model ?? {}, tools: [] } } },
+      { type: 'step/start', data: { turn: 1, step: 1 } },
+      { type: 'assistant/message', data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'Synthetic explorer report' }] }, usage: { inputTokens: 12, outputTokens: 3, cacheReadTokens: 0, cacheWriteTokens: 0 }, stream: [{ type: 'text-chunks', index: 0, time0: childStart + 2, dt: [], texts: ['Synthetic explorer report'] }] } },
+      { type: 'step/end', data: { turn: 1, step: 1 } },
+    ];
+    childEvents.forEach((event, seq) => emit('in', 'notification', { method: 'session.event', payload: { sessionId: childId, event: { ...event, seq, time: childStart + seq } } }));
     event('assistant/message', {
       turn: 1,
       step: 2,

@@ -459,3 +459,88 @@ test('plan-review detection helpers match the native review intent', () => {
   assert.equal(classifyQuestionDecision([REVIEW_QUESTION], { cancelled: true }), 'cancel');
   assert.equal(classifyQuestionDecision([{ id: 'ask' }], { answers: [{ id: 'ask', selected: ['Yes'] }] }), 'answer');
 });
+
+test('driver waits past the settle window while a delegated child is outstanding', async () => {
+  const fake = createFakeChild();
+  fake.api.onMessage = (message) => {
+    if (message.method === 'initialize') {
+      fake.api.respond(message.id, { serverInfo: { name: 'deepseek-harness-sdk-runtime', version: '0.0.1' } });
+      return;
+    }
+    if (message.method === 'session/query') {
+      fake.api.respond(message.id, { kind: 'prompt', messageId: 'm1' });
+      fake.api.notify('session.status', { sessionId: 'session-1', status: 'running' });
+      fake.api.notify('session.event', {
+        sessionId: 'session-1',
+        event: { type: 'tool/call', seq: 1, data: { name: 'subagent', callId: 'c1' } },
+      });
+      fake.api.notify('session.event', {
+        sessionId: 'session-1',
+        event: { type: 'turn/end', seq: 2, data: { reason: { kind: 'completed' } } },
+      });
+      fake.api.notify('session.status', { sessionId: 'session-1', status: 'idle' });
+      // The child notice arrives well after the plain settle window, then the
+      // resumed turn completes normally.
+      setTimeout(() => {
+        fake.api.notify('session.event', {
+          sessionId: 'session-1',
+          event: { type: 'turn/start', seq: 3, data: {} },
+        });
+        fake.api.notify('session.status', { sessionId: 'session-1', status: 'running' });
+        fake.api.notify('session.query.completed', { sessionId: 'session-1', commandId: 'cmd1' });
+      }, 60);
+      return;
+    }
+    if (message.method === 'shutdown') {
+      fake.api.respond(message.id, {});
+      fake.api.exit(0);
+    }
+  };
+  const result = await runSdkSession(baseOptions(fake, { idleSettleMs: 15, childWaitMs: 400 }));
+  assert.notEqual(result.completion, null, 'the child notice must resume the run instead of settling');
+  assert.equal(result.timedOut, false);
+  assert.equal(result.warnings.some((warning) => warning.includes('subagent call')), false);
+});
+
+test('driver reports delegated children that never report back', async () => {
+  const fake = createFakeChild();
+  fake.api.onMessage = (message) => {
+    if (message.method === 'initialize') {
+      fake.api.respond(message.id, { serverInfo: { name: 'deepseek-harness-sdk-runtime', version: '0.0.1' } });
+      return;
+    }
+    if (message.method === 'session/query') {
+      fake.api.respond(message.id, { kind: 'prompt', messageId: 'm1' });
+      fake.api.notify('session.status', { sessionId: 'session-1', status: 'running' });
+      fake.api.notify('session.event', {
+        sessionId: 'session-1',
+        event: { type: 'tool/call', seq: 1, data: { name: 'subagent_fork', callId: 'c1' } },
+      });
+      fake.api.notify('session.event', {
+        sessionId: 'session-1',
+        event: { type: 'turn/end', seq: 2, data: { reason: { kind: 'completed' } } },
+      });
+      fake.api.notify('session.status', { sessionId: 'session-1', status: 'idle' });
+      return;
+    }
+    if (message.method === 'shutdown') {
+      fake.api.respond(message.id, {});
+      fake.api.exit(0);
+    }
+  };
+  const startedAt = Date.now();
+  const result = await runSdkSession(baseOptions(fake, { idleSettleMs: 15, childWaitMs: 120 }));
+  const elapsed = Date.now() - startedAt;
+  assert.equal(result.completion, null);
+  assert.equal(result.timedOut, false);
+  assert.ok(elapsed >= 100, `expected the child wait window, got ${elapsed}ms`);
+  assert.equal(result.warnings.some((warning) => /1 subagent call\(s\)/.test(warning)), true);
+});
+
+test('every plan input carries the same closing plan-review requirement', async () => {
+  const { buildPlanInput, PLAN_SUBMIT_REQUIREMENT, PLAN_COMMAND } = await import('../interactive-swe/runner/prompts.mjs');
+  const input = buildPlanInput('Fix the thing.');
+  assert.equal(input.startsWith(`${PLAN_COMMAND} Fix the thing.`), true);
+  assert.equal(input.endsWith(PLAN_SUBMIT_REQUIREMENT), true);
+  assert.equal(input.includes('exit_plan_mode'), true);
+});

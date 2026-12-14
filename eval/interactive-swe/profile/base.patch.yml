@@ -3,30 +3,26 @@
 # bundle) and before the arm patch. Host rows only: the eval profile boots the
 # SDK app, so no browser surface is present.
 
-- insert:
-    - id: agent-team
-      name: '@deepseek-ai/dsh-experimental-agent-team'
-      config:
-        maxMembers: 8
-        maxTasks: 256
-        maxMessageBytes: 65536
-        disposalTimeoutMs: 5000
+# The installed dsh-base bundle supplies the native Team rows.
+# Save Team mode for each new scratch root before its first model step.
+- id: agent-team
+  disabled: false
+  config:
+    maxTasks: 256
+    defaultEnabled: true
 
-    - id: tool-agent-team
-      name: '@deepseek-ai/dsh-experimental-tool-agent-team'
-      config:
-        freshProvider: spawn
-        forkProvider: fork
+- id: tool-agent-team
+  disabled: false
 
-# Direct subagent tools are replaced by the Team tools above.
+# Standard subagent creation and controls are independent of the shared board.
 - id: tool-subagent-control
-  disabled: true
+  disabled: false
 
 - id: tool-subagent
-  disabled: true
+  disabled: false
 
 - id: tool-subagent-fork
-  disabled: true
+  disabled: false
 
 # Network-facing surfaces stay off: no model/tool web access in an offline run.
 - id: web

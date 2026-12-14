@@ -49,9 +49,9 @@ export const PLUGIN_PACKAGE = '@onefl666/dsh-great-plan';
 
 /**
  * The only peer dependency the linked plugin needs installed into the eval
- * profile. `@deepseek-ai/schemastery` resolves the plugin's Host import; do not
- * add `@deepseek-ai/dsh-compaction` (the installed 0.2.2-rc.1 runtime rejects it
- * and it is not needed to load the plugin).
+ * profile. `@deepseek-ai/schemastery` resolves the plugin's Host import.
+ * The compaction backend is imported lazily and is not needed for plan-only
+ * evaluation, so provisioning does not install it.
  */
 export const SCHEMASTERY_PACKAGE = '@deepseek-ai/schemastery';
 
@@ -72,9 +72,6 @@ export const PROFILE_BUNDLES = Object.freeze([
 
 /** Row ids the base patch disables in the eval profile. */
 export const BASE_DISABLED_ROWS = Object.freeze([
-  'tool-subagent-control',
-  'tool-subagent',
-  'tool-subagent-fork',
   'web',
   'tool-web',
   'web-search-deepseek',
@@ -88,23 +85,34 @@ export const BASE_DISABLED_ROWS = Object.freeze([
   'workspace-dependencies',
 ]);
 
-/** Team rows the base patch inserts (host rows only; there is no browser UI). */
-export const BASE_INSERTED_ROWS = Object.freeze(['agent-team', 'tool-agent-team']);
+/** Native rows that must be active in every evaluation arm. */
+export const BASE_ENABLED_ROWS = Object.freeze([
+  'agent-team',
+  'tool-agent-team',
+  'tool-subagent-control',
+  'tool-subagent',
+  'tool-subagent-fork',
+]);
+
+/** The installed base bundle supplies every row, so no rows are inserted. */
+export const BASE_INSERTED_ROWS = Object.freeze([]);
 
 /**
  * Volatile Config values per arm. `native` disables the row instead of writing
- * config; `evidence` and `full` must restate all four fields because a Cordis
+ * config; `evidence` and `full` must restate all five fields because a Cordis
  * patch replaces a row's whole `config` rather than merging into it.
  */
 export const ARM_CONFIGS = Object.freeze({
   native: null,
   evidence: Object.freeze({
+    enableTuiIntegration: false,
     injectBrainstormingPrompt: false,
     injectUnlimitedBudgetPrompt: true,
     includeOriginalUserInstructions: true,
     includeMinimalRuntimeContext: true,
   }),
   full: Object.freeze({
+    enableTuiIntegration: false,
     injectBrainstormingPrompt: true,
     injectUnlimitedBudgetPrompt: true,
     includeOriginalUserInstructions: true,
@@ -113,8 +121,8 @@ export const ARM_CONFIGS = Object.freeze({
 });
 
 /**
- * Base patch layer shared by every arm. It swaps the direct-subagent tools for
- * the deterministic Team tools, and disables the surfaces an offline evaluation
+ * Base patch layer shared by every arm. It enables standard subagent tools and
+ * the shared task board, and disables the surfaces an offline evaluation
  * must not exercise (network tools, workflows, the plugin manager, Office and
  * workspace dependency installation).
  */
@@ -123,30 +131,26 @@ export const BASE_PATCH_TEXT = `# Base layer for the interactive-swe eval profil
 # bundle) and before the arm patch. Host rows only: the eval profile boots the
 # SDK app, so no browser surface is present.
 
-- insert:
-    - id: agent-team
-      name: '@deepseek-ai/dsh-experimental-agent-team'
-      config:
-        maxMembers: 8
-        maxTasks: 256
-        maxMessageBytes: 65536
-        disposalTimeoutMs: 5000
+# The installed dsh-base bundle supplies the native Team rows.
+# Save Team mode for each new scratch root before its first model step.
+- id: agent-team
+  disabled: false
+  config:
+    maxTasks: 256
+    defaultEnabled: true
 
-    - id: tool-agent-team
-      name: '@deepseek-ai/dsh-experimental-tool-agent-team'
-      config:
-        freshProvider: spawn
-        forkProvider: fork
+- id: tool-agent-team
+  disabled: false
 
-# Direct subagent tools are replaced by the Team tools above.
+# Standard subagent creation and controls are independent of the shared board.
 - id: tool-subagent-control
-  disabled: true
+  disabled: false
 
 - id: tool-subagent
-  disabled: true
+  disabled: false
 
 - id: tool-subagent-fork
-  disabled: true
+  disabled: false
 
 # Network-facing surfaces stay off: no model/tool web access in an offline run.
 - id: web
@@ -304,7 +308,7 @@ export function armPatchPath(arm) {
 
 /**
  * Render the patch text for one arm. `native` disables `great-plan`; `evidence`
- * and `full` restate all four volatile Config fields because patches replace the
+ * and `full` restate all five volatile Config fields because patches replace the
  * whole config.
  *
  * @param {string} arm One of {@link ARM_NAMES}.
@@ -319,7 +323,7 @@ export function armPatchText(arm) {
   }
   const config = ARM_CONFIGS[arm];
   const lines = [
-    `# ${arm === 'evidence' ? 'Evidence' : 'Full'} arm: restate all four volatile Config fields.`,
+    `# ${arm === 'evidence' ? 'Evidence' : 'Full'} arm: restate all five volatile Config fields.`,
     '# A Cordis patch replaces the whole config, so every field must be present.',
     '- id: great-plan',
     '  config:',

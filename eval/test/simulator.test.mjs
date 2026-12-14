@@ -171,14 +171,14 @@ test('http simulator calls an OpenAI-compatible endpoint and tracks usage', asyn
   });
   const result = await simulator.answer({ task: { problem_statement: 'Broken.' }, questions: [question('q1')] });
   assert.deepEqual(result.answers, [{ id: 'q1', selected: ['Keep it'] }]);
-  assert.deepEqual(result.usage, { inputTokens: 40, outputTokens: 7 });
+  assert.deepEqual(result.usage, { inputTokens: null, outputTokens: 7, cacheReadTokens: null, cacheWriteTokens: null, reasoningTokens: null, totalTokens: null });
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, 'http://simulator.test/v1/chat/completions');
   assert.equal(requests[0].body.model, 'sim-model');
   assert.equal(requests[0].init.headers.authorization, 'Bearer secret');
   assert.equal(requests[0].body.messages[0].content, SIMULATOR_SYSTEM_PROMPT);
   assert.equal(requests[0].body.messages[1].content.includes('Broken.'), true);
-  assert.deepEqual(simulator.usage(), { inputTokens: 40, outputTokens: 7, answered: 1, capHits: 0 });
+  assert.deepEqual(simulator.usage(), { inputTokens: null, outputTokens: 7, cacheReadTokens: null, cacheWriteTokens: null, reasoningTokens: null, totalTokens: null, answered: 1, capHits: 0 });
 });
 
 test('http simulator rejects an unparseable model answer', async () => {
@@ -218,4 +218,50 @@ test('callOpenAiCompatible surfaces HTTP failures and transport faults', async (
     () => callOpenAiCompatible({ baseUrl: '', model: 'm', messages: [{ role: 'user', content: 'hi' }] }),
     /baseUrl is required/,
   );
+});
+test('HTTP simulator preserves raw usage, unknown counters and rejected reply usage', async () => {
+  const rawUsage = { prompt_tokens: 40, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 10 }, total_tokens: 47 };
+  const fetchImpl = async () => ({ ok: true, text: async () => JSON.stringify({ usage: rawUsage, choices: [{ message: { content: 'invalid answer' } }] }) });
+  const simulator = createSimulator({ kind: 'http', model: 'm', baseUrl: 'http://sim.test/v1', fetchImpl });
+  await assert.rejects(() => simulator.answer({ questions: [question('q1')] }), error => {
+    assert.deepEqual(error.rawUsage, rawUsage);
+    assert.equal(error.usage.inputTokens, 30);
+    assert.equal(error.usage.cacheReadTokens, 10);
+    assert.equal(error.usage.cacheWriteTokens, null);
+    return true;
+  });
+  const missing = await callOpenAiCompatible({ baseUrl: 'http://sim.test/v1', model: 'm', messages: [{ role: 'user', content: 'hi' }], fetchImpl: async () => ({ ok: true, text: async () => JSON.stringify({ choices: [{ message: { content: 'text' } }] }) }) });
+  assert.equal(missing.usage.inputTokens, null);
+  assert.equal(missing.rawUsage, null);
+});
+test('HTTP error bodies preserve reported usage and failed simulator attempt costs', async t => {
+  const rawUsage = { prompt_cache_miss_tokens: 30, prompt_cache_hit_tokens: 10, cache_creation_input_tokens: 0, completion_tokens: 7 };
+  const body = JSON.stringify({ error: { message: 'rejected' }, usage: rawUsage });
+  const fetchImpl = async () => ({ ok: false, status: 429, text: async () => body });
+  await assert.rejects(() => callOpenAiCompatible({ baseUrl: 'http://sim.test/v1', model: 'm', messages: [{ role: 'user', content: 'hi' }], fetchImpl }), error => {
+    assert.equal(error.status, 429);
+    assert.equal(error.body, body);
+    assert.deepEqual(error.rawUsage, rawUsage);
+    assert.equal(error.usage.inputTokens, 30);
+    return true;
+  });
+  await assert.rejects(() => callOpenAiCompatible({ baseUrl: 'http://sim.test/v1', model: 'm', messages: [{ role: 'user', content: 'hi' }], fetchImpl: async () => ({ ok: false, status: 503, text: async () => 'upstream down' }) }), error => {
+    assert.equal(error.status, 503);
+    assert.equal(error.body, 'upstream down');
+    assert.equal(error.rawUsage, null);
+    assert.ok(Object.values(error.usage).every(value => value === null));
+    return true;
+  });
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { runTask } = await import('../interactive-swe/runner/runner.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gp-error-usage-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const simulator = createSimulator({ kind: 'http', model: 'm', baseUrl: 'http://sim.test/v1', fetchImpl });
+  const meta = await runTask({ task: { instance_id: 'failed-sim', problem_statement: 'Fix widget' }, runDir: root, home: path.join(root, 'home'), dryRun: true, simulator, simulatorPrices: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 1, cacheWriteTokens: 1, currency: 'USD' }, currency: 'USD' });
+  assert.equal(meta.measurement.simulator.calls, 1);
+  assert.equal(meta.measurement.simulator.attempts[0].status, 'failed');
+  assert.deepEqual(meta.measurement.simulator.attempts[0].rawUsage, rawUsage);
+  assert.equal(meta.measurement.costs.simulator, 47 / 1e6);
 });
