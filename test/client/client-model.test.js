@@ -675,7 +675,7 @@ test('PresetOptions renders a preset radiogroup with the selected row', () => {
   assert.equal(groups[0].props['aria-label'], 'preset.title');
 
   const radios = radiosOf(node);
-  assert.deepEqual(radios.map((radio) => radio.title), ['Standard', 'preset.minimal']);
+  assert.deepEqual(radios.map((radio) => radio.title), ['preset.standard', 'preset.minimal']);
   assert.deepEqual(radios.map((radio) => radio.checked), [false, true]);
   assert.deepEqual(radios.map((radio) => radio.selected), [false, true]);
   for (const radio of radios) {
@@ -724,6 +724,7 @@ test('PresetOptions keeps its loading, unavailable, empty, and retry paths', () 
 });
 
 test('the preset label helpers keep their builtin names and default lookup', () => {
+  assert.equal(preset.presetDisplay({ id: 'chat', name: 'Chat' }, t), 'preset.chat');
   assert.equal(preset.presetDisplay({ id: 'cordis', name: '' }, t), 'preset.cordis');
   assert.equal(preset.presetDisplay({ id: 'custom', name: 'Custom' }, t), 'Custom');
   assert.equal(preset.presetDisplay(undefined, t), '');

@@ -179,6 +179,12 @@ test('the model-unavailable marker is a release key in both locales', () => {
   assert.equal(en['panel.modelUnavailable'], 'Current model is unavailable');
 });
 
+test('the chat preset uses its localized display name', () => {
+  const { zh, en } = createPlugin().testSurface.dictionaries;
+  assert.equal(zh['preset.chat'], '聊天模式');
+  assert.equal(en['preset.chat'], 'Chat');
+});
+
 /** Former prompt keys: model-facing text is fixed English in client.actions.js, never localized. */
 const PROMPT_ONLY_KEYS = [
   'clear.promptIntro',
