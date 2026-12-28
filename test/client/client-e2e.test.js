@@ -650,7 +650,18 @@ function triggerProps(state, overrides = {}) {
     projectionValues: { agentPreset: 'standard' },
   };
   const workspaces = overrides.workspaces ?? {
-    items: [{ workspaceId: 'ws-9', sessionIds: [SESSION_ID], path: '/tmp/ws-path' }],
+    items: [{
+      workspaceId: 'ws-9',
+      defaultEnvironmentId: 'env-9',
+      sessionIds: [SESSION_ID],
+      path: '/tmp/ws-path',
+    }],
+    environments: [{
+      environmentId: 'env-9',
+      resources: [{ kind: 'dir', path: '/tmp/ws-path' }],
+      createdAt: '2026-12-28T00:00:00.000Z',
+      updatedAt: '2026-12-28T00:00:00.000Z',
+    }],
   };
   return {
     review: REVIEW,

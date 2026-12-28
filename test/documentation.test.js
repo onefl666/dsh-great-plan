@@ -98,7 +98,7 @@ test('root keeps the load-bearing constraints and frozen names', () => {
     'includeMinimalRuntimeContext',
     'peerDependencies',
     'engines.dsh',
-    '0.8.0',
+    '0.8.1',
     'no lockfile',
     'tools/gate.sh',
     'tools/gate-eval.sh',

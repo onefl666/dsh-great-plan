@@ -1,8 +1,8 @@
 {
   "name": "@onefl666/dsh-great-plan",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "engines": {
-    "dsh": "^0.2.2-rc.3 || ^0.3.0-rc.1"
+    "dsh": "^0.4.0-rc.1"
   },
   "license": "MIT",
   "author": "onefl666",
@@ -52,8 +52,8 @@
     "LICENSE"
   ],
   "peerDependencies": {
-    "@deepseek-ai/dsh-compaction": "^0.2.2-rc.3 || ^0.3.0-rc.1",
-    "@deepseek-ai/dsh-user-questions": "^0.2.2-rc.3 || ^0.3.0-rc.1",
+    "@deepseek-ai/dsh-compaction": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-user-questions": "^0.4.0-rc.1",
     "@deepseek-ai/schemastery": "^3.18.5"
   },
   "dsh": {

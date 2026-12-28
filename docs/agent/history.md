@@ -2,7 +2,15 @@
 
 Moved out of the root `AGENTS.md` so the root fits the workspace instruction budget. Read on demand when a fact needs dating or when checking what was actually verified.
 
-## Last verified (DSH 0.3.0-rc.2, 2026-12-14)
+## Last verified (DSH 0.4.0-rc.1, 2026-12-28)
+
+2026-12-28, DSH 0.4.0-rc.1 runtime, Node v24.22.3, plugin `0.8.1`, plugin gate 397/397 in 18 files and eval gate 202/202, both exit 0; `npm pack --dry-run` reported 27 entries. The manifest now admits only the DSH 0.4 line (`^0.4.0-rc.1`), and the Client injects the associated services as `remote:session`, `remote:commands`, and `remote:agentPresets` while keeping dotted property access.
+
+- **Runtime:** `cordis_inspect` `Runtime.getVersion` = `0.4.0-rc.1`; Host `Config` `include:great-plan` = `status: schema` with five volatile fields (`enableTuiIntegration` default `false`; the four Web switches default `true`). `plugin_manager` `install_bundle` with the local checkout reported `application: applied` and version `0.8.1`. `conversation.plan-review.actions` has `great-plan-execute-options` (`order: -2`) active beside the native plan entry, and `settings.section` has `great-plan` (`order: 25`) active.
+- **Real Web smoke (desktop app):** a temporary session in the `dsh-great-plan` workspace received a tiny plan; **Execution options** opened beside the native review actions and expanded the reviewed plan. **Start fresh** rendered its first-message preview, this-run switches, current workspace, title/model summary, and the 0.4 preset list (标准/PTC/极简/创建者); choosing 极简 for that preview enabled the runtime-context block without writing Settings. The Great Plan Settings page rendered all four switches on. No plan approval, compaction, fresh-session send, setting toggle, or model change was performed. The temporary session's turn was stopped and the session archived, then the sidebar filter was restored to hide archived sessions; the rc1 Web UI offers unarchive but no permanent-delete control, so the archived scratch session remains hidden in the test workspace. The original conversation was reopened and the dialog/Settings were closed.
+- **Not run:** stable `0.4.0` (only admitted by the range), real **Compact and execute** success/failure, real **Execute plan** approval, real **Start fresh** execution/failure/cleanup, live prompt assembly beyond the preview, locale/theme/a11y/layout checks, Settings writes, Host HMR paths, and the live dsh-TUI checklist (dsh-TUI is not installed here; the installed DSH also has no `tuiScenes`/`tuiSettingsSections`).
+
+## Previous verified (DSH 0.3.0-rc.2, 2026-12-14)
 
 2026-12-14, DSH 0.3.0-rc.2 runtime, Node v24.22.3, plugin gate 397/397 in 18 files and eval gate 202/202, both exit 0. No runtime or manifest change was needed for rc2; only the compatibility and verification docs changed.
 
@@ -17,9 +25,9 @@ Moved out of the root `AGENTS.md` so the root fits the workspace instruction bud
 
 ## Version and repository context
 
-- Current version `0.8.0`; the manifest's `engines.dsh` admits `^0.2.2-rc.3 || ^0.3.0-rc.1` (verified on 0.3.0-rc.2).
+- Current version `0.8.1`; the manifest's `engines.dsh` admits `^0.4.0-rc.1` (verified on 0.4.0-rc.1). Older DSH lines are no longer declared, and `0.4.0` stable is admitted but not live-verified.
 - 0.5.0 renamed the package from `@local/dsh-great-plan` to `@onefl666/dsh-great-plan`; names frozen after publication are listed in [known-debt.md](known-debt.md).
-- The 0.8.0 install is a local-checkout link, replacing the earlier registry copy; ordinary workspace edits are live after a Host restart. A reinstall is only needed for package identity or manifest changes.
+- The 0.8.1 install is a local-checkout link, replacing the earlier registry copy; ordinary workspace edits are live after a Host restart. A reinstall is only needed for package identity or manifest changes.
 - This workspace became a git repository on 2026-10-24 (`origin` = `https://github.com/onefl666/dsh-great-plan`, branch `main`); history before that has no rollback. Don't commit or push unless asked.
 - 2026-12-13 docs split: detailed architecture, module map, testing, manual checklists, maintenance, known debt, and history moved from the 88,993-byte / 357-line root `AGENTS.md` into `docs/agent/**`; the root is now kept <=12 KiB and is test-enforced (`test/documentation.test.js`). The baseline injection was truncated from 88,993 to 65,143 bytes of the 65,536-byte workspace budget.
 - Never claim a measured speedup or live verification that was not run; the measurement baseline and its unverified limits live in [../performance/optimization-report.md](../performance/optimization-report.md).

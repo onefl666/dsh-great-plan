@@ -130,8 +130,8 @@ test('the Schemastery peer range admits the installed 3.20 release', () => {
 test('the manifest declares the DSH versions it supports and matching peer ranges', () => {
   // DSH checks `engines.dsh` alone when present (semver with includePrerelease);
   // the peer ranges stay for linked-root bare-import resolution and must admit
-  // the same releases: 0.2.2-rc.3 (last verified) through 0.3.x.
-  const expected = '^0.2.2-rc.3 || ^0.3.0-rc.1';
+  // the same releases: the DSH 0.4 line, verified on 0.4.0-rc.1.
+  const expected = '^0.4.0-rc.1';
   assert.equal(packageJson.engines?.dsh, expected);
   assert.equal(packageJson.peerDependencies['@deepseek-ai/dsh-compaction'], expected);
   assert.equal(packageJson.peerDependencies['@deepseek-ai/dsh-user-questions'], expected);
@@ -198,7 +198,7 @@ test('the dsh-TUI manifest declares the optional scene and settings contribution
   );
   assert.equal(scene.spec.title, 'Great Plan');
   assert.equal(packageJson.files.includes('dsh-plugin.json'), true);
-  assert.equal(packageJson.peerDependencies['@deepseek-ai/dsh-user-questions'], '^0.2.2-rc.3 || ^0.3.0-rc.1');
+  assert.equal(packageJson.peerDependencies['@deepseek-ai/dsh-user-questions'], '^0.4.0-rc.1');
 });
 
 test('package identity and publish metadata stay consistent', () => {

@@ -30,13 +30,13 @@ On Web, the native **Approve**, **Request changes**, and **View full plan** cont
 
 ## Requirements
 
-- DSH with the Web client, version 0.2.2-rc.3 or newer in the 0.2 line, or 0.3.0-rc.1 or newer in the 0.3 line (verified on 0.3.0-rc.2), for the Web dialog.
+- DSH with the Web client, version 0.4.0-rc.1 or newer in the 0.4 line (verified on 0.4.0-rc.1), for the Web dialog.
 - Optional: a dsh-TUI profile with the public `tuiScenes` and `tuiSettingsSections` services (the inspected 0.20.2 line), for the TUI scene. Without them the plugin keeps its Web/core behavior and the native TUI review.
 - **Compact and execute** needs a compaction backend in the DSH composition. Without one, the dialog shows the failure and lets you retry, execute the plan anyway, or cancel.
 
 ## Installation
 
-npm package name: `@onefl666/dsh-great-plan`. Install the published package with `plugin_manager` `install_bundle`, using the package spec as the target (for example `@onefl666/dsh-great-plan@0.8.0`). For a local checkout, use the absolute package directory as the target instead. The plugin then appears in the Plugins list as **Great Plan**.
+npm package name: `@onefl666/dsh-great-plan`. Install the published package with `plugin_manager` `install_bundle`, using the package spec as the target (for example `@onefl666/dsh-great-plan@0.8.1`). For a local checkout, use the absolute package directory as the target instead. The plugin then appears in the Plugins list as **Great Plan**.
 
 ## Usage
 

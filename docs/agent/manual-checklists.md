@@ -10,6 +10,8 @@ suite map: [testing.md](testing.md).
 
 **Manual GUI checklist** (restart DSH for Host changes; refresh/touch `lib/client.js` for Client changes; enter `/plan`, ask for a plan, then):
 
+The 2026-12-28 DSH 0.4.0-rc.1 smoke on `0.8.1` covered the plugin load/schema, both slot occupants, the trigger and full-plan view, the **Start fresh** preview with the 0.4 preset list and Minimal runtime-context hint, and the four-switch Settings page. It did not approve, execute, compact, send a fresh session, or write Settings; the application checks below remain the required live checklist.
+
 1. Review strip shows the localized **Execution options** trigger beside untouched native actions; the dialog is anchored to the trigger, and no dialog tree exists in the DOM while it is closed.
 2. Root dialog: the plan section shows the review question and the plain-text first-heading/paragraph summary; **View full plan** expands the complete plan (labelled region, scrolls, `pre-wrap`) and **Hide full plan** collapses it; the backdrop visibly dims the page; Escape and backdrop close while idle.
 3. **Back to editing** equals the native Discuss action: `pending.dismiss()` hides the review card; on 0.3.0-rc.2 `exit_plan_mode` then returned `{approved:false}` with the host text "The user dismissed the plan review to reply in their own words; plan mode remains active.", ended the turn, and kept plan mode active — no execution happened (the review is cancelled, not still awaiting an answer). The button is absent when the pending review cannot be dismissed.

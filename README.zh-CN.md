@@ -30,13 +30,13 @@
 
 ## 要求
 
-- 带 Web 客户端的 DSH：0.2 系列 0.2.2-rc.3 或更新版本，或 0.3 系列 0.3.0-rc.1 或更新版本（已在 0.3.0-rc.2 验证），用于 Web 浮层。
+- 带 Web 客户端的 DSH：0.4 系列 0.4.0-rc.1 或更新版本（已在 0.4.0-rc.1 验证），用于 Web 浮层。
 - 可选：带公开 `tuiScenes` 与 `tuiSettingsSections` 服务的 dsh-TUI profile（已检查 0.20.2 代码线），用于 TUI 场景。缺少这些服务时插件保留 Web/核心行为，并继续使用原生 TUI 审核。
 - **压缩上下文并执行** 需要 DSH 组合中有 compaction 后端；没有时浮层会显示失败，可选择重试、仍然执行或取消。
 
 ## 安装
 
-npm 包名为 `@onefl666/dsh-great-plan`。通过 `plugin_manager` 的 `install_bundle` 安装已发布版本，target 用包 spec（例如 `@onefl666/dsh-great-plan@0.8.0`）；本地开发时改用包目录的绝对路径。安装后插件在 Plugins 列表中显示为 **卓越计划**。
+npm 包名为 `@onefl666/dsh-great-plan`。通过 `plugin_manager` 的 `install_bundle` 安装已发布版本，target 用包 spec（例如 `@onefl666/dsh-great-plan@0.8.1`）；本地开发时改用包目录的绝对路径。安装后插件在 Plugins 列表中显示为 **卓越计划**。
 
 ## 使用
 

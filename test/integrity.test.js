@@ -556,9 +556,9 @@ const FROZEN_INJECT = [
   'sessions',
   'modelDirectories',
   'remote',
-  'remote.session',
-  'remote.commands',
-  'remote.agentPresets',
+  'remote:session',
+  'remote:commands',
+  'remote:agentPresets',
   'uiWorkspace',
 ];
 
