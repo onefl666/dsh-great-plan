@@ -728,6 +728,7 @@ test('the preset label helpers keep their builtin names and default lookup', () 
   assert.equal(preset.presetDisplay({ id: 'cordis', name: '' }, t), 'preset.cordis');
   assert.equal(preset.presetDisplay({ id: 'custom', name: 'Custom' }, t), 'Custom');
   assert.equal(preset.presetDisplay(undefined, t), '');
+  assert.equal(preset.presetDescription({ id: 'chat', description: '' }, t), 'preset.chatDescription');
   assert.equal(preset.presetDescription({ id: 'minimal', description: '' }, t), 'preset.minimalDescription');
   assert.equal(preset.presetDescription({ id: 'custom', description: 'Custom description' }, t), 'Custom description');
   assert.equal(preset.presetDescription(undefined, t), undefined);

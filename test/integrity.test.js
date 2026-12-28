@@ -404,7 +404,7 @@ test('every t() key exists in both dictionaries and no dictionary key is dead', 
     preset.presetDisplay({ id }, recordTranslator);
     preset.presetDescription({ id }, recordTranslator);
   }
-  assert.equal(presetKeys.length, 9, 'every built-in preset declares a name key, and all but chat a description key');
+  assert.equal(presetKeys.length, 10, 'every built-in preset declares a name and description key');
   for (const key of presetKeys) used.add(key);
 
   const compactKeys = Object.values(actions.COMPACT_MESSAGE_KEYS);
@@ -413,7 +413,7 @@ test('every t() key exists in both dictionaries and no dictionary key is dead', 
 
   const dictionaryKeys = Object.keys(zh);
   assert.deepEqual(Object.keys(en).slice().sort(), dictionaryKeys.slice().sort(), 'zh and en dictionaries must declare the same keys');
-  assert.equal(dictionaryKeys.length, 143, 'dictionary key count changed; update the frozen inventory deliberately');
+  assert.equal(dictionaryKeys.length, 144, 'dictionary key count changed; update the frozen inventory deliberately');
   assert.equal(used.size, dictionaryKeys.length, 'every dictionary key must be used exactly by the known key families');
   assert.deepEqual(dictionaryKeys.filter((key) => !used.has(key)).sort(), [], 'dead dictionary keys');
 

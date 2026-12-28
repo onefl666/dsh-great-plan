@@ -183,6 +183,8 @@ test('the chat preset uses its localized display name', () => {
   const { zh, en } = createPlugin().testSurface.dictionaries;
   assert.equal(zh['preset.chat'], '聊天模式');
   assert.equal(en['preset.chat'], 'Chat');
+  assert.equal(zh['preset.chatDescription'], '接近 DeepSeek 网页端的对话体验：按需联网搜索、阅读链接后作答。不读写文件，也不运行命令。');
+  assert.equal(en['preset.chatDescription'], 'A conversation close to DeepSeek Chat on the web. It searches the web and reads links as needed, and does not read or change files or run commands.');
 });
 
 /** Former prompt keys: model-facing text is fixed English in client.actions.js, never localized. */
